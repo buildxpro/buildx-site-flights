@@ -1,0 +1,99 @@
+namespace siteflights.vision
+
+@derive(Copy)
+pub struct Quality {
+    /// Variance of the Laplacian: higher is sharper.
+    sharpness: f64,
+    /// Mean brightness, 0 to 255.
+    mean: f64,
+    /// Share of pixels that are nearly black.
+    dark: f64,
+    /// Difference hash of a 9x8 thumbnail, for near-copies.
+    hash: u64,
+}
+
+pub fn measure(g: Gray) -> Quality {
+    let sum: u64 = 0
+    let dark: u64 = 0
+    let n = g.w * g.h
+    for i in 0..n {
+        let v = g.px[i].to_u64()
+        sum = sum + v
+        if v < 24 { dark = dark + 1 }
+    }
+    let lsum: f64 = 0.0
+    let lsq: f64 = 0.0
+    let count: u64 = 0
+    for y in 1..g.h - 1 {
+        for x in 1..g.w - 1 {
+            let at = y * g.w + x
+            let lap = g.px[at].to_i64() * 4i64 - g.px[at - 1].to_i64() - g.px[at + 1].to_i64() - g.px[at - g.w].to_i64() - g.px[at + g.w].to_i64()
+            let v = lap.to_f64()
+            lsum = lsum + v
+            lsq = lsq + v * v
+            count = count + 1
+        }
+    }
+    let mean_lap = lsum / count.to_f64()
+    let thumb = g.resized(9, 8)
+    let hash: u64 = 0
+    for y in 0..8u64 {
+        for x in 0..8u64 {
+            hash = hash << 1u64
+            if thumb.at(x, y) > thumb.at(x + 1, y) { hash = hash | 1u64 }
+        }
+    }
+    Quality {
+        sharpness: lsq / count.to_f64() - mean_lap * mean_lap,
+        mean: sum.to_f64() / n.to_f64(),
+        dark: dark.to_f64() / n.to_f64(),
+        hash,
+    }
+}
+
+@derive(Copy)
+pub struct PickOptions {
+    /// Frames darker than this mean are title or end cards.
+    min_mean: f64 = 35.0,
+    max_dark: f64 = 0.55,
+    /// Share of the median sharpness below which a frame counts as blurred.
+    blur_share: f64 = 0.55,
+    /// Hash bits that may differ between near-copies.
+    copy_bits: u64 = 4,
+}
+
+@derive(Eq, Show, Copy)
+pub enum Verdict { Keep, Dark, Blurred, Copy }
+
+/// Judges frames in time order. Of a run of near-copies only the sharpest is kept.
+/// Title cards over footage and design renders are not detected.
+pub fn pick_frames(frames: [Quality], opts: PickOptions) -> Vec<Verdict> {
+    let out: Vec<Verdict> = []
+    let lit: Vec<f64> = []
+    for q in frames {
+        if q.mean >= opts.min_mean && q.dark <= opts.max_dark { lit.push(q.sharpness) }
+    }
+    lit.sort_by({ (a: f64, b: f64) -> std.Ordering => order(a, b) })
+    let median = if lit.len() == 0 { 0.0 } else { lit[lit.len() / 2] }
+    let last: Option<u64> = .None
+    for i in 0..frames.len() {
+        let q = frames[i]
+        if q.mean < opts.min_mean || q.dark > opts.max_dark {
+            out.push(.Dark)
+        } else if q.sharpness < median * opts.blur_share {
+            out.push(.Blurred)
+        } else if last is .Some(k) && (frames[k].hash ^ q.hash).popcount() <= opts.copy_bits {
+            if q.sharpness > frames[k].sharpness {
+                out[k] = .Copy
+                out.push(.Keep)
+                last = .Some(i)
+            } else {
+                out.push(.Copy)
+            }
+        } else {
+            out.push(.Keep)
+            last = .Some(i)
+        }
+    }
+    out
+}

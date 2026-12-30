@@ -1,0 +1,73 @@
+namespace siteflights.job
+
+/// Named byte blobs: the only thing the engine reads or writes. The command line
+/// fills it from a folder, the browser from memory.
+pub struct Files { map: Map<str, Vec<u8>> }
+
+pub const MAX_ENTRIES: u64 = 8000
+pub const MAX_ARCHIVE_BYTES: u64 = 512_000_000
+
+pub fn Files.new() -> Files { Files { map: Map.new() } }
+
+pub fn Files.put(mut f: Files, name: str, move data: Vec<u8>) {
+    f.map.insert(name.clone(), move data)
+}
+
+pub fn Files.put_text(mut f: Files, name: str, text: str) {
+    f.put(name, std.bytes.of_str(text))
+}
+
+pub fn Files.has(f: Files, name: str) -> bool { f.map.contains(name.clone()) }
+
+pub fn Files.names(f: Files) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in f.map.keys_view() {
+        out.push(name.clone())
+    }
+    out
+}
+
+/// A copy of one file, or a plain message naming what is missing.
+pub fn Files.take(f: Files, name: str) -> Vec<u8> fails { Problem } {
+    let .Some(data) = f.map.get_view(name.clone()) else { fail Problem { text: "missing file: $name" } }
+    data.to_owned()
+}
+
+/// Archive: "WD01", u32 count, then per entry u32 name length, name, u32 data
+/// length, data. All numbers little endian.
+pub fn Files.pack(f: Files) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("WD01")
+    out.push_u32_le(f.map.len().to_u32())
+    for name in f.map.keys_view() {
+        out.push_u32_le(name.len().to_u32())
+        out.push_str(name)
+        if f.map.get_view(name.clone()) is .Some(data) {
+            out.push_u32_le(data.len().to_u32())
+            out.push_bytes(data.view_of())
+        }
+    }
+    out.into_vec()
+}
+
+priv fn bad_archive() -> Problem { Problem { text: "not a siteflights input buffer" } }
+
+pub fn Files.unpack(bytes: [u8]) -> Files fails { Problem } {
+    if bytes.len() > MAX_ARCHIVE_BYTES { fail bad_archive() }
+    let r = std.bytes.Reader.new(bytes)
+    let .Some(magic) = r.take(4) else { fail bad_archive() }
+    if magic[0] != 'W' || magic[1] != 'D' || magic[2] != '0' || magic[3] != '1' { fail bad_archive() }
+    let .Some(count) = r.u32_le() else { fail bad_archive() }
+    if count.to_u64() > MAX_ENTRIES { fail bad_archive() }
+    let out = Files.new()
+    for _ in 0..count.to_u64() {
+        let .Some(name_len) = r.u32_le() else { fail bad_archive() }
+        if name_len > 300u32 { fail bad_archive() }
+        let .Some(name_bytes) = r.take(name_len.to_u64()) else { fail bad_archive() }
+        let name = try { std.text.from_utf8_slice(name_bytes)? } catch { _ => fail bad_archive() }
+        let .Some(len) = r.u32_le() else { fail bad_archive() }
+        let .Some(data) = r.take(len.to_u64()) else { fail bad_archive() }
+        out.put(name, data.to_vec())
+    }
+    out
+}

@@ -1,0 +1,10 @@
+{"note": "Even 4 x 3 grids. Corners top left, top right, bottom right, bottom left on 1280 x 720 frames. Frame names are VIDEODATE_SECONDS.",
+ "flat_width": 600, "flat_height": 700, "floors": 4, "bays": 3,
+ "walls": [
+  {"name": "netted", "visits": [{"month": "july", "frame": "20260728_042.00", "corners": [20,130,620,130,620,520,20,520]}]},
+  {"name": "tower", "visits": [
+    {"month": "july", "frame": "20260728_012.00", "corners": [590,268,760,268,760,458,590,458]},
+    {"month": "september", "frame": "20261001_026.00", "corners": [428,128,592,128,600,425,447,405]},
+    {"month": "november", "frame": "20261109_013.00", "corners": [312,130,455,130,470,480,345,470]}]},
+  {"name": "towerside", "visits": [{"month": "september", "frame": "20261001_026.00", "corners": [724,222,888,196,890,520,728,590]}]}
+ ]}

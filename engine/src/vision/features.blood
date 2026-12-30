@@ -1,0 +1,249 @@
+namespace siteflights.vision
+
+/// Corners and 256-bit binary descriptors over an image pyramid (FAST-9, Harris
+/// ranking, intensity-centroid direction, rotated BRIEF). No trigonometry, so
+/// native and WebAssembly builds do the same arithmetic.
+@derive(Copy)
+pub struct Keypoint {
+    /// Position in the full-size picture.
+    x: f64,
+    y: f64,
+    level: u64,
+    /// Full-size pixels per pixel of the level it was found on.
+    scale: f64,
+    score: f64,
+    d0: u64,
+    d1: u64,
+    d2: u64,
+    d3: u64,
+}
+
+@derive(Copy)
+pub struct DetectOptions {
+    max_features: u64 = 3000,
+    levels: u64 = 6,
+    step: f64 = 1.25,
+    fast_threshold: i64 = 12,
+}
+
+pub const MAX_FEATURES: u64 = 6000
+priv const BORDER: u64 = 19
+priv const BUCKET: u64 = 80
+
+priv struct Candidate { x: u64, y: u64, score: f64 }
+
+pub fn detect(g: Gray, opts: DetectOptions) -> Vec<Keypoint> {
+    let out: Vec<Keypoint> = []
+    let limit = std.num.min(opts.max_features, MAX_FEATURES)
+    let levels = std.num.clamp(opts.levels, 1, 10)
+    let step = std.f64.max(1.05, std.f64.min(2.0, opts.step))
+    let total: f64 = 0.0
+    let share: f64 = 1.0
+    for _ in 0..levels {
+        total = total + share
+        share = share / step
+    }
+    let pattern = brief_pattern()
+    let scale: f64 = 1.0
+    let quota_share: f64 = 1.0
+    for level in 0..levels {
+        let w = (g.w.to_f64() / scale + 0.5).to_u64()
+        let h = (g.h.to_f64() / scale + 0.5).to_u64()
+        if w < BORDER * 3 || h < BORDER * 3 { break }
+        let layer = if level == 0 { g.resized(w, h) } else { g.resized(w, h) }
+        let quota = (limit.to_f64() * quota_share / total).to_u64()
+        let found = corners(layer, opts.fast_threshold, quota)
+        let soft = layer.smoothed()
+        let sx = g.w.to_f64() / w.to_f64()
+        let sy = g.h.to_f64() / h.to_f64()
+        for c in found {
+            let (co, si) = direction(layer, c.x, c.y)
+            let d = describe(soft, c.x, c.y, co, si, pattern)
+            out.push(Keypoint {
+                x: (c.x.to_f64() + 0.5) * sx - 0.5,
+                y: (c.y.to_f64() + 0.5) * sy - 0.5,
+                level,
+                scale,
+                score: c.score,
+                d0: d.0,
+                d1: d.1,
+                d2: d.2,
+                d3: d.3,
+            })
+        }
+        scale = scale * step
+        quota_share = quota_share / step
+    }
+    out
+}
+
+/// FAST-9 corners ranked by Harris response, non-maximum suppressed, then capped
+/// per grid bucket so they spread across the picture.
+priv fn corners(g: Gray, threshold: i64, quota: u64) -> Vec<Candidate> {
+    let score: Vec<f64> = Vec.filled(g.w * g.h, 0.0)
+    let ring = ring_offsets(g.w)
+    for y in BORDER..g.h - BORDER {
+        for x in BORDER..g.w - BORDER {
+            let at = y * g.w + x
+            if is_fast(g, at, ring, threshold) {
+                score[at] = harris(g, x, y)
+            }
+        }
+    }
+    let cols = g.w / BUCKET + 1
+    let rows = g.h / BUCKET + 1
+    let per = quota / (cols * rows) * 2 + 2
+    let found: Vec<Candidate> = []
+    for by in 0..rows {
+        for bx in 0..cols {
+            let bucket: Vec<Candidate> = []
+            let y_end = std.num.min((by + 1) * BUCKET, g.h - BORDER)
+            let x_end = std.num.min((bx + 1) * BUCKET, g.w - BORDER)
+            for y in std.num.max(by * BUCKET, BORDER)..std.num.max(y_end, std.num.max(by * BUCKET, BORDER)) {
+                for x in std.num.max(bx * BUCKET, BORDER)..std.num.max(x_end, std.num.max(bx * BUCKET, BORDER)) {
+                    let at = y * g.w + x
+                    let s = score[at]
+                    if s > 0.0 && is_peak(score, at, g.w) {
+                        bucket.push(Candidate { x, y, score: s })
+                    }
+                }
+            }
+            sort_strongest(mut bucket)
+            bucket.truncate(per)
+            found.append_move(move bucket)
+        }
+    }
+    sort_strongest(mut found)
+    found.truncate(quota)
+    found
+}
+
+priv fn sort_strongest(mut v: Vec<Candidate>) {
+    v.sort_by({ (a: Candidate, b: Candidate) -> std.Ordering =>
+        order(b.score, a.score).then(a.y.cmp(b.y)).then(a.x.cmp(b.x))
+    })
+}
+
+priv fn is_peak(score: Vec<f64>, at: u64, w: u64) -> bool {
+    let s = score[at]
+    // Ties go to the earlier pixel so the result does not depend on scan luck.
+    s > score[at - w - 1] && s > score[at - w] && s > score[at - w + 1] && s > score[at - 1] && s >= score[at + 1] && s >= score[at + w - 1] && s >= score[at + w] && s >= score[at + w + 1]
+}
+
+priv fn ring_offsets(w: u64) -> [i64; 16] {
+    let s = w.to_i64()
+    [-3i64 * s, -3i64 * s + 1, -2i64 * s + 2, -s + 3, 3, s + 3, 2 * s + 2, 3 * s + 1, 3 * s, 3 * s - 1, 2 * s - 2, s - 3, -3i64, -s - 3, -2i64 * s - 2, -3i64 * s - 1]
+}
+
+priv fn is_fast(g: Gray, at: u64, ring: [i64; 16], t: i64) -> bool {
+    let centre = g.px[at].to_i64()
+    let base = at.to_i64()
+    // Two opposite pixels near the centre value rule a 9-arc out early.
+    let n = g.px[(base + ring[0]).to_u64()].to_i64() - centre
+    let s = g.px[(base + ring[8]).to_u64()].to_i64() - centre
+    if n <= t && n >= -t && s <= t && s >= -t { return false }
+    let bright: u64 = 0
+    let dim: u64 = 0
+    for i in 0..16u64 {
+        let v = g.px[(base + ring[i]).to_u64()].to_i64() - centre
+        if v > t { bright = bright | (1u64 << i) }
+        if v < -t { dim = dim | (1u64 << i) }
+    }
+    has_arc(bright) || has_arc(dim)
+}
+
+priv fn has_arc(bits: u64) -> bool {
+    let run = bits | (bits << 16u64)
+    for _ in 0..8u64 {
+        run = run & (run >> 1u64)
+    }
+    run != 0
+}
+
+priv fn harris(g: Gray, x: u64, y: u64) -> f64 {
+    let xx: i64 = 0
+    let yy: i64 = 0
+    let xy: i64 = 0
+    for v in y - 3..y + 4 {
+        for u in x - 3..x + 4 {
+            let at = v * g.w + u
+            let dx = g.px[at + 1].to_i64() - g.px[at - 1].to_i64()
+            let dy = g.px[at + g.w].to_i64() - g.px[at - g.w].to_i64()
+            xx = xx + dx * dx
+            yy = yy + dy * dy
+            xy = xy + dx * dy
+        }
+    }
+    let a = xx.to_f64()
+    let b = yy.to_f64()
+    let c = xy.to_f64()
+    a * b - c * c - 0.04 * (a + b) * (a + b)
+}
+
+/// Unit vector from the corner to the brightness centroid of its neighbourhood.
+priv fn direction(g: Gray, x: u64, y: u64) -> (f64, f64) {
+    let m10: i64 = 0
+    let m01: i64 = 0
+    let r: i64 = 9
+    for dy in -r..r + 1 {
+        for dx in -r..r + 1 {
+            if dx * dx + dy * dy <= r * r {
+                let v = g.px[((y.to_i64() + dy) * g.w.to_i64() + x.to_i64() + dx).to_u64()].to_i64()
+                m10 = m10 + dx * v
+                m01 = m01 + dy * v
+            }
+        }
+    }
+    let a = m10.to_f64()
+    let b = m01.to_f64()
+    let len = std.f64.sqrt(a * a + b * b)
+    if len == 0.0 { (1.0, 0.0) } else { (a / len, b / len) }
+}
+
+/// 256 point pairs inside a radius-13 disc, denser near the middle.
+priv fn brief_pattern() -> Vec<f64> {
+    let r = Rng.new(0x57_41_4c_4b_44_4f_57_4e)
+    let out: Vec<f64> = []
+    while out.len() < 1024 {
+        let x = bell(mut r)
+        let y = bell(mut r)
+        if x * x + y * y <= 169.0 {
+            out.push(x)
+            out.push(y)
+        }
+    }
+    out
+}
+
+priv fn bell(mut r: Rng) -> f64 {
+    let a = r.below(27).to_f64()
+    let b = r.below(27).to_f64()
+    (a + b) * 0.5 - 13.0
+}
+
+priv fn describe(g: Gray, x: u64, y: u64, co: f64, si: f64, pattern: Vec<f64>) -> (u64, u64, u64, u64) {
+    let words: [u64; 4] = [0, 0, 0, 0]
+    let cx = x.to_f64()
+    let cy = y.to_f64()
+    for bit in 0..256u64 {
+        let at = bit * 4
+        let ax = pattern[at]
+        let ay = pattern[at + 1]
+        let bx = pattern[at + 2]
+        let by = pattern[at + 3]
+        let a = pick(g, cx + ax * co - ay * si, cy + ax * si + ay * co)
+        let b = pick(g, cx + bx * co - by * si, cy + bx * si + by * co)
+        if a < b { words[bit / 64] = words[bit / 64] | (1u64 << (bit % 64)) }
+    }
+    (words[0], words[1], words[2], words[3])
+}
+
+@inline
+priv fn pick(g: Gray, x: f64, y: f64) -> u8 {
+    g.px[(y + 0.5).to_u64() * g.w + (x + 0.5).to_u64()]
+}
+
+@inline
+pub fn hamming(a: Keypoint, b: Keypoint) -> u64 {
+    (a.d0 ^ b.d0).popcount() + (a.d1 ^ b.d1).popcount() + (a.d2 ^ b.d2).popcount() + (a.d3 ^ b.d3).popcount()
+}

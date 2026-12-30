@@ -1,0 +1,545 @@
+namespace siteflights.vision
+
+/// The reference wall prepared once: corners found inside the outline.
+pub struct Reference {
+    quad: Quad,
+    features: Vec<Keypoint>,
+    gray: Gray,
+}
+
+pub fn prepare_reference(move gray: Gray, quad: Quad) -> Reference fails { VisionError } {
+    if !quad.convex() { fail .BadQuad }
+    let all = detect(gray, DetectOptions { max_features: 6000 })
+    let grown = grow(quad, 1.04)
+    let kept: Vec<Keypoint> = []
+    for k in all {
+        if grown.contains(Pt { x: k.x, y: k.y }) { kept.push(k) }
+    }
+    Reference { quad, features: move kept, gray: move gray }
+}
+
+priv fn grow(q: Quad, by: f64) -> Quad {
+    let cx = (q.tl.x + q.tr.x + q.br.x + q.bl.x) / 4.0
+    let cy = (q.tl.y + q.tr.y + q.br.y + q.bl.y) / 4.0
+    Quad {
+        tl: .{ x: cx + (q.tl.x - cx) * by, y: cy + (q.tl.y - cy) * by },
+        tr: .{ x: cx + (q.tr.x - cx) * by, y: cy + (q.tr.y - cy) * by },
+        br: .{ x: cx + (q.br.x - cx) * by, y: cy + (q.br.y - cy) * by },
+        bl: .{ x: cx + (q.bl.x - cx) * by, y: cy + (q.bl.y - cy) * by },
+    }
+}
+
+/// Corners of a frame to be searched: the fullest set, down to faint corners.
+pub fn target_features(g: Gray) -> Vec<Keypoint> {
+    detect(g, DetectOptions { max_features: MAX_FEATURES, fast_threshold: 7 })
+}
+
+/// Nearest-neighbour matching with the ratio test and a mutual-best check.
+pub fn match_features(a: [Keypoint], b: [Keypoint], ratio: f64) -> Vec<Pair> {
+    let out: Vec<Pair> = []
+    if a.len() == 0 || b.len() == 0 { return out }
+    let back_dist: Vec<u64> = Vec.filled(b.len(), 1000u64)
+    let back: Vec<u64> = Vec.filled(b.len(), 0u64)
+    let fwd: Vec<u64> = Vec.filled(a.len(), 0u64)
+    let ok: Vec<bool> = Vec.filled(a.len(), false)
+    for i in 0..a.len() {
+        let first: u64 = 1000
+        let second: u64 = 1000
+        let at: u64 = 0
+        for j in 0..b.len() {
+            let d = hamming(a[i], b[j])
+            if d < back_dist[j] {
+                back_dist[j] = d
+                back[j] = i
+            }
+            if d < first {
+                // A neighbour of the same spot on another pyramid level is not a rival.
+                if !near(b[j], b[at]) { second = first }
+                first = d
+                at = j
+            } else if d < second && !near(b[j], b[at]) {
+                second = d
+            }
+        }
+        fwd[i] = at
+        ok[i] = first <= 80 && first.to_f64() <= second.to_f64() * ratio
+    }
+    for i in 0..a.len() {
+        if ok[i] && back[fwd[i]] == i {
+            let j = fwd[i]
+            out.push(Pair { from: .{ x: a[i].x, y: a[i].y }, to: .{ x: b[j].x, y: b[j].y } })
+        }
+    }
+    out
+}
+
+priv fn near(a: Keypoint, b: Keypoint) -> bool {
+    std.f64.abs(a.x - b.x) <= 3.0 && std.f64.abs(a.y - b.y) <= 3.0
+}
+
+/// Second pass once a rough map exists: each reference corner looks only near
+/// where the map sends it, which lets repeated windows match the right one.
+priv fn match_guided(a: [Keypoint], b: [Keypoint], h: Homography, radius: f64) -> Vec<Pair> {
+    let out: Vec<Pair> = []
+    for k in a {
+        let .Some(p) = h.apply(Pt { x: k.x, y: k.y }) else { continue }
+        let best: u64 = 70
+        let at: u64 = 0
+        let found = false
+        for j in 0..b.len() {
+            if std.f64.abs(b[j].x - p.x) > radius || std.f64.abs(b[j].y - p.y) > radius { continue }
+            let d = hamming(k, b[j])
+            if d < best {
+                best = d
+                at = j
+                found = true
+            }
+        }
+        if found {
+            out.push(Pair { from: .{ x: k.x, y: k.y }, to: .{ x: b[at].x, y: b[at].y } })
+        }
+    }
+    out
+}
+
+@derive(Eq, Show, Copy)
+pub enum Refusal {
+    Accepted,
+    TooFewMatches,
+    NoModel,
+    TooFewInliers,
+    ErrorTooHigh,
+    InliersBunched,
+    BadShape,
+    OutOfFrame,
+    Ambiguous,
+    PictureDisagrees,
+    LooksShifted,
+}
+
+/// What the line-up measured. Even `Accepted` is only a proposal: a person
+/// confirms it before anything is counted from it.
+@derive(Copy)
+pub struct LineUp {
+    verdict: Refusal,
+    /// Reference pixels to target pixels.
+    map: Homography,
+    /// The wall corners in the target frame.
+    quad: Quad,
+    matches: u64,
+    inliers: u64,
+    rms: f64,
+    /// Cells of a 4x4 split of the reference wall that hold inliers.
+    spread: u64,
+    /// Inliers of the best rival map that puts the wall somewhere else.
+    rival: u64,
+    /// Edge agreement of the two flattened walls, -1 to 1.
+    agreement: f64,
+    /// How far the map beats the same map moved along the wall, by bays or floors.
+    lead: f64,
+}
+
+@derive(Copy)
+pub struct Thresholds {
+    min_inliers: u64 = 30,
+    max_rms: f64 = 2.2,
+    min_spread: u64 = 7,
+    /// A rival with this share of the best inlier count makes the answer ambiguous.
+    rival_share: f64 = 0.6,
+    min_agreement: f64 = 0.30,
+    min_lead: f64 = 0.05,
+}
+
+priv fn empty_lineup(verdict: Refusal, matches: u64) -> LineUp {
+    LineUp {
+        verdict,
+        map: Homography.identity(),
+        quad: Quad.rect(0.0, 0.0),
+        matches,
+        inliers: 0,
+        rms: 0.0,
+        spread: 0,
+        rival: 0,
+        agreement: 0.0,
+        lead: 0.0,
+    }
+}
+
+/// Finds the reference wall in `target`. Refuses rather than guesses: anything
+/// but `Accepted` means the caller must ask for four corners.
+pub fn line_up(reference: Reference, target: Gray, features: [Keypoint], limits: Thresholds) -> LineUp {
+    let pairs = match_features(reference.features, features, 0.85)
+    if pairs.len() < 12 { return empty_lineup(.TooFewMatches, pairs.len()) }
+    let .Some(first) = ransac(pairs, RansacOptions { threshold: 4.0 }) else {
+        return empty_lineup(.NoModel, pairs.len())
+    }
+    if first.inliers.len() < 8 { return empty_lineup(.TooFewInliers, pairs.len()) }
+    let map = first.h
+    let rms = first.rms
+    let used: Vec<Pair> = []
+    for i in first.inliers {
+        used.push(pairs[i])
+    }
+    let guided = match_guided(reference.features, features, map, 10.0)
+    if ransac(guided, RansacOptions { threshold: 3.0, seed: 2 }) is .Some(second) && second.inliers.len() > used.len() {
+        map = second.h
+        rms = second.rms
+        used.clear()
+        for i in second.inliers {
+            used.push(guided[i])
+        }
+    }
+    let out = empty_lineup(.Accepted, pairs.len())
+    out.map = map
+    out.inliers = used.len()
+    out.rms = rms
+    out.spread = spread_of(used, reference.quad)
+    let .Some(quad) = map.apply_quad(reference.quad) else {
+        out.verdict = .BadShape
+        return out
+    }
+    out.quad = quad
+    out.rival = rival_of(reference, features, pairs, guided, map, quad)
+    out.agreement = agreement(reference, target, map)
+    // The shift search is the dearest measure, so it runs only when the rest passed.
+    out.lead = 1.0
+    out.verdict = judge(out, reference.quad, target.w, target.h, limits)
+    out.lead = 0.0
+    if out.verdict == .Accepted {
+        out.lead = lead_over_shifts(reference, target, map)
+        out.verdict = judge(out, reference.quad, target.w, target.h, limits)
+    }
+    out
+}
+
+/// The acceptance rule on the measured numbers, kept apart so it can be tested.
+pub fn judge(m: LineUp, from: Quad, w: u64, h: u64, limits: Thresholds) -> Refusal {
+    if m.inliers < limits.min_inliers { return .TooFewInliers }
+    if !(m.rms <= limits.max_rms) { return .ErrorTooHigh }
+    if m.spread < limits.min_spread { return .InliersBunched }
+    if !plausible(from, m.quad) { return .BadShape }
+    for p in m.quad.points() {
+        let slack_x = w.to_f64() * 0.15
+        let slack_y = h.to_f64() * 0.15
+        if p.x < -slack_x || p.y < -slack_y || p.x > w.to_f64() + slack_x || p.y > h.to_f64() + slack_y {
+            return .OutOfFrame
+        }
+    }
+    if m.rival.to_f64() >= m.inliers.to_f64() * limits.rival_share { return .Ambiguous }
+    if !(m.agreement >= limits.min_agreement) { return .PictureDisagrees }
+    if !(m.lead >= limits.min_lead) { return .LooksShifted }
+    .Accepted
+}
+
+/// Convex, not wildly scaled, and no side stretched far more than its opposite.
+pub fn plausible(from: Quad, to: Quad) -> bool {
+    if !to.convex() { return false }
+    let scale = to.area() / from.area()
+    if !(scale > 0.15 && scale < 6.0) { return false }
+    let a = from.points()
+    let b = to.points()
+    let low: f64 = 1000000.0
+    let high: f64 = 0.0
+    for i in 0..4u64 {
+        let before = length(a[i], a[(i + 1) % 4])
+        let after = length(b[i], b[(i + 1) % 4])
+        let ratio = after / before
+        low = std.f64.min(low, ratio)
+        high = std.f64.max(high, ratio)
+    }
+    high < low * 2.2
+}
+
+priv fn length(a: Pt, b: Pt) -> f64 {
+    std.f64.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+}
+
+priv fn spread_of(pairs: Vec<Pair>, quad: Quad) -> u64 {
+    // A 4 x 4 split, on a square large enough to pass the convexity floor.
+    let .Some(flat) = quad_to_quad(quad, Quad.rect(400.0, 400.0)) else { return 0 }
+    let hit: u64 = 0
+    for p in pairs {
+        let .Some(q) = flat.apply(p.from) else { continue }
+        if q.x < 0.0 || q.y < 0.0 || q.x >= 400.0 || q.y >= 400.0 { continue }
+        hit = hit | (1u64 << ((q.y / 100.0).to_u64() * 4 + (q.x / 100.0).to_u64()))
+    }
+    hit.popcount()
+}
+
+/// Looks for a second answer among the matches the first one does not explain,
+/// which is what a wall shifted by one bay or floor looks like.
+priv fn rival_of(reference: Reference, features: [Keypoint], pairs: Vec<Pair>, guided: Vec<Pair>, map: Homography, quad: Quad) -> u64 {
+    let rest: Vec<Pair> = []
+    for p in pairs {
+        if !explains(map, p) { rest.push(p) }
+    }
+    let .Some(other) = ransac(rest, RansacOptions { threshold: 4.0, seed: 3 }) else { return 0 }
+    let .Some(there) = other.h.apply_quad(reference.quad) else { return 0 }
+    let a = quad.points()
+    let b = there.points()
+    let moved: f64 = 0.0
+    for i in 0..4u64 {
+        moved = std.f64.max(moved, length(a[i], b[i]))
+    }
+    if moved <= length(quad.tl, quad.br) * 0.04 { return 0 }
+    let near_other = match_guided(reference.features, features, other.h, 10.0)
+    if ransac(near_other, RansacOptions { threshold: 3.0, seed: 4 }) is .Some(tight) {
+        std.num.max(tight.inliers.len(), other.inliers.len())
+    } else {
+        other.inliers.len()
+    }
+}
+
+priv fn explains(h: Homography, p: Pair) -> bool {
+    let .Some(q) = h.apply(p.from) else { return false }
+    std.f64.abs(q.x - p.to.x) <= 6.0 && std.f64.abs(q.y - p.to.y) <= 6.0
+}
+
+priv const CHECK_W: u64 = 256
+priv const CHECK_H: u64 = 192
+
+/// Flattens both walls small, takes edge strength, and correlates them block by
+/// block. The median block is returned so one covered area cannot decide it.
+priv fn agreement(reference: Reference, target: Gray, map: Homography) -> f64 {
+    let .Some(a) = quad_to_quad(Quad.rect(CHECK_W.to_f64(), CHECK_H.to_f64()), reference.quad) else { return -1.0 }
+    let left = edges(patch(reference.gray, a))
+    let right = edges(patch(target, map.compose(a)))
+    let scores: Vec<f64> = []
+    for by in 0..4u64 {
+        for bx in 0..4u64 {
+            scores.push(correlate(left, right, bx * 64, by * 48, 64, 48))
+        }
+    }
+    scores.sort_by({ (x: f64, y: f64) -> std.Ordering => order(x, y) })
+    (scores[7] + scores[8]) * 0.5
+}
+
+priv fn patch(g: Gray, map: Homography) -> Gray {
+    let out = Gray.filled(CHECK_W, CHECK_H, 0u8)
+    let max_x = (g.w - 1).to_f64()
+    let max_y = (g.h - 1).to_f64()
+    for y in 0..CHECK_H {
+        for x in 0..CHECK_W {
+            // Average 3x3 samples so thin edges do not alias.
+            let sum: f64 = 0.0
+            for j in 0..3u64 {
+                for i in 0..3u64 {
+                    let p = map.apply(Pt { x: x.to_f64() + (i.to_f64() + 0.5) / 3.0, y: y.to_f64() + (j.to_f64() + 0.5) / 3.0 })
+                    if p is .Some(q) && q.x >= 0.0 && q.y >= 0.0 && q.x <= max_x && q.y <= max_y {
+                        sum = sum + g.sample(q.x, q.y)
+                    }
+                }
+            }
+            out.px[y * CHECK_W + x] = (sum / 9.0 + 0.5).to_u8()
+        }
+    }
+    out
+}
+
+priv fn edges(g: Gray) -> Gray {
+    let out = Gray.filled(g.w, g.h, 0u8)
+    for y in 1..g.h - 1 {
+        for x in 1..g.w - 1 {
+            let at = y * g.w + x
+            let dx = g.px[at + 1].to_i64() - g.px[at - 1].to_i64()
+            let dy = g.px[at + g.w].to_i64() - g.px[at - g.w].to_i64()
+            let m = std.num.min(std.num.max(dx, -dx) + std.num.max(dy, -dy), 255i64)
+            out.px[at] = m.to_u8()
+        }
+    }
+    out
+}
+
+priv fn correlate_at(a: Gray, b: Gray, ax: u64, ay: u64, bx: u64, by: u64) -> f64 {
+    let n = 3072.0
+    let sa: f64 = 0.0
+    let sb: f64 = 0.0
+    let saa: f64 = 0.0
+    let sbb: f64 = 0.0
+    let sab: f64 = 0.0
+    for y in 0..48u64 {
+        for x in 0..64u64 {
+            let u = a.at(ax + x, ay + y).to_f64()
+            let v = b.at(bx + x, by + y).to_f64()
+            sa = sa + u
+            sb = sb + v
+            saa = saa + u * u
+            sbb = sbb + v * v
+            sab = sab + u * v
+        }
+    }
+    let va = saa - sa * sa / n
+    let vb = sbb - sb * sb / n
+    if !(va > 1.0 && vb > 1.0) { return 0.0 }
+    (sab - sa * sb / n) / std.f64.sqrt(va * vb)
+}
+
+priv fn correlate(a: Gray, b: Gray, x0: u64, y0: u64, w: u64, h: u64) -> f64 {
+    let n = (w * h).to_f64()
+    let sa: f64 = 0.0
+    let sb: f64 = 0.0
+    let saa: f64 = 0.0
+    let sbb: f64 = 0.0
+    let sab: f64 = 0.0
+    for y in y0..y0 + h {
+        for x in x0..x0 + w {
+            let u = a.at(x, y).to_f64()
+            let v = b.at(x, y).to_f64()
+            sa = sa + u
+            sb = sb + v
+            saa = saa + u * u
+            sbb = sbb + v * v
+            sab = sab + u * v
+        }
+    }
+    let va = saa - sa * sa / n
+    let vb = sbb - sb * sb / n
+    if !(va > 1.0 && vb > 1.0) { return 0.0 }
+    (sab - sa * sb / n) / std.f64.sqrt(va * vb)
+}
+
+// A facade repeats, so a map one bay or floor out can score as well as the right
+// one. The reference is compared with the target at every offset along both axes
+// of the flat wall; a second place that scores about as well means refusal.
+
+priv const REACH_X: u64 = 154
+priv const REACH_Y: u64 = 115
+priv const WIDE_W: u64 = 564
+priv const WIDE_H: u64 = 422
+
+/// The target flattened with a margin round the wall, and which pixels the frame showed.
+struct Wide {
+    edges: Gray,
+    seen: Vec<u8>,
+}
+
+priv fn wide_patch(g: Gray, map: Homography) -> Wide {
+    let out = Gray.filled(WIDE_W, WIDE_H, 0u8)
+    let seen: Vec<u8> = Vec.filled(WIDE_W * WIDE_H, 0u8)
+    let max_x = (g.w - 1).to_f64()
+    let max_y = (g.h - 1).to_f64()
+    for y in 0..WIDE_H {
+        for x in 0..WIDE_W {
+            let sum: f64 = 0.0
+            let inside: u64 = 0
+            for j in 0..2u64 {
+                for i in 0..2u64 {
+                    let u = x.to_f64() - REACH_X.to_f64() + (i.to_f64() + 0.5) / 2.0
+                    let v = y.to_f64() - REACH_Y.to_f64() + (j.to_f64() + 0.5) / 2.0
+                    if map.apply(Pt { x: u, y: v }) is .Some(q) && q.x >= 0.0 && q.y >= 0.0 && q.x <= max_x && q.y <= max_y {
+                        sum = sum + g.sample(q.x, q.y)
+                        inside = inside + 1
+                    }
+                }
+            }
+            if inside == 4 {
+                out.px[y * WIDE_W + x] = (sum / 4.0 + 0.5).to_u8()
+                seen[y * WIDE_W + x] = 1u8
+            }
+        }
+    }
+    Wide { edges: soften(edges(out)), seen: move seen }
+}
+
+/// A 3 x 3 average, so a shift a fraction of a pixel out still scores.
+priv fn soften(g: Gray) -> Gray {
+    let out = Gray.filled(g.w, g.h, 0u8)
+    for y in 1..g.h - 1 {
+        for x in 1..g.w - 1 {
+            let sum: u64 = 0
+            for j in 0..3u64 {
+                for i in 0..3u64 {
+                    sum = sum + g.px[(y + j - 1) * g.w + x + i - 1].to_u64()
+                }
+            }
+            out.px[y * g.w + x] = (sum / 9).to_u8()
+        }
+    }
+    out
+}
+
+/// Median block correlation with the target read `(sx, sy)` away, over the
+/// blocks the frame shows. `.None` when it shows fewer than four.
+priv fn score_at(left: Gray, right: Wide, sx: i64, sy: i64) -> Option<f64> {
+    let x0 = (REACH_X.to_i64() + sx).to_u64()
+    let y0 = (REACH_Y.to_i64() + sy).to_u64()
+    let scores: Vec<f64> = []
+    for by in 0..4u64 {
+        for bx in 0..4u64 {
+            let shown: u64 = 0
+            for y in 0..12u64 {
+                for x in 0..16u64 {
+                    shown = shown + right.seen[(y0 + by * 48 + y * 4) * WIDE_W + x0 + bx * 64 + x * 4].to_u64()
+                }
+            }
+            if shown < 183 { continue }
+            scores.push(correlate_at(left, right.edges, bx * 64, by * 48, x0 + bx * 64, y0 + by * 48))
+        }
+    }
+    let n = scores.len()
+    if n < 4 { return .None }
+    scores.sort_by({ (x: f64, y: f64) -> std.Ordering => order(x, y) })
+    .Some((scores[(n - 1) / 2] + scores[n / 2]) * 0.5)
+}
+
+/// Offsets along one axis that score on their own hill, not on the slope of zero.
+priv fn other_places(left: Gray, right: Wide, here: f64, across: bool, reach: u64) -> Vec<(i64, f64)> {
+    let out: Vec<(i64, f64)> = []
+    for side in [-1i64, 1i64] {
+        let low = here
+        let left_the_hill = false
+        for d in 1..reach + 1 {
+            let at = side * d.to_i64()
+            let found = if across { score_at(left, right, at, 0i64) } else { score_at(left, right, 0i64, at) }
+            let .Some(s) = found else { continue }
+            if s < low { low = s }
+            if s > low + 0.02 { left_the_hill = true }
+            if left_the_hill && d >= 8 { out.push((at, s)) }
+        }
+    }
+    out
+}
+
+priv fn best_three(move list: Vec<(i64, f64)>) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for _ in 0..3u64 {
+        let best: f64 = -2.0
+        let at: i64 = 0
+        for c in list {
+            let taken = false
+            for o in out {
+                if std.num.min(std.num.max(c.0 - o, o - c.0), 100i64) < 8 { taken = true }
+            }
+            if !taken && c.1 > best {
+                best = c.1
+                at = c.0
+            }
+        }
+        if best > -2.0 { out.push(at) }
+    }
+    out
+}
+
+priv fn lead_over_shifts(reference: Reference, target: Gray, map: Homography) -> f64 {
+    let .Some(a) = quad_to_quad(Quad.rect(CHECK_W.to_f64(), CHECK_H.to_f64()), reference.quad) else { return 0.0 }
+    let left = soften(edges(patch(reference.gray, a)))
+    let right = wide_patch(target, map.compose(a))
+    let .Some(here) = score_at(left, right, 0i64, 0i64) else { return 0.0 }
+    let xs = other_places(left, right, here, true, REACH_X)
+    let ys = other_places(left, right, here, false, REACH_Y)
+    let best: f64 = -1.0
+    for c in xs {
+        best = std.f64.max(best, c.1)
+    }
+    for c in ys {
+        best = std.f64.max(best, c.1)
+    }
+    let across = best_three(move xs)
+    let down = best_three(move ys)
+    for x in across {
+        for y in down {
+            if score_at(left, right, x, y) is .Some(s) { best = std.f64.max(best, s) }
+        }
+    }
+    here - best
+}

@@ -1,0 +1,316 @@
+namespace siteflights.job
+
+@derive(std.Json)
+pub struct Params {
+    visit: str = "",
+    from: str = "",
+    to: str = "",
+    /// Answers file to use for `cells`, as named in the input.
+    answers: str = "",
+    /// Frames to `confirm`; empty means every proposal.
+    frames: Vec<str> = [],
+    /// For `lineup` and `flatten`: corners as eight numbers, and the output size.
+    corners: Vec<f64> = [],
+    width: u64 = 0,
+    height: u64 = 0,
+    floors: u64 = 0,
+    bays: u64 = 0,
+    row: u64 = 0,
+    col: u64 = 0,
+    /// For `correct`: the cell, its state, who says so, on what day, and the
+    /// grid the person was looking at (`grid` in report.json or request.json).
+    floor: u64 = 0,
+    bay: u64 = 0,
+    state: str = "",
+    by: str = "",
+    date: str = "",
+    note: str = "",
+    grid: str = "",
+}
+
+@derive(std.Json)
+struct Measured {
+    name: str,
+    verdict: str,
+    sharpness: f64,
+    mean: f64,
+}
+
+@derive(std.Json)
+struct FrameLook {
+    file: str,
+    how: str,
+    corners: Vec<f64>,
+    of: str,
+}
+
+@derive(std.Json)
+struct CellState {
+    row: u64,
+    col: u64,
+    state: str,
+    by: str,
+    features: Vec<f64>,
+}
+
+@derive(std.Json)
+struct CellsFile {
+    wall: str,
+    visit: str,
+    cells: Vec<CellState>,
+}
+
+@derive(std.Json)
+struct LineUpOut {
+    /// Always true when corners are given: show them to a person first.
+    needs_confirmation: bool,
+    verdict: str,
+    inliers: u64,
+    matches: u64,
+    corners: Vec<f64>,
+}
+
+priv fn params(input: Files) -> Params fails { Problem } {
+    if !input.has("params.json") { return Params {} }
+    let bytes = input.take("params.json")?
+    if bytes.len() > MAX_JSON_BYTES { fail Problem { text: "params.json is too large" } }
+    try { std.json.decode_bytes<Params>(bytes)? } catch {
+        _ => fail Problem { text: "params.json is not valid" },
+    }
+}
+
+priv fn corner_list(q: siteflights.vision.Quad) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for p in q.points() {
+        out.push(std.f64.round(p.x * 10.0) / 10.0)
+        out.push(std.f64.round(p.y * 10.0) / 10.0)
+    }
+    out
+}
+
+/// Which of the input pictures (names under `in/`) to keep.
+priv fn op_pick(input: Files, mut out: Files) fails { Problem } {
+    let names: Vec<str> = []
+    for name in input.names() {
+        if name.starts_with("in/") { names.push(name.clone()) }
+    }
+    names.sort()
+    if names.len() == 0 { fail Problem { text: "no pictures to judge" } }
+    let measured: Vec<siteflights.vision.Quality> = []
+    for name in names {
+        if !picture_name(name[3..]) { fail Problem { text: "pictures are plain .jpg, .png or .bmp names under in/" } }
+        measured.push(siteflights.vision.measure(decode(input, name)?.to_gray()))
+    }
+    let verdicts = siteflights.vision.pick_frames(measured, siteflights.vision.PickOptions {})
+    let rows: Vec<Measured> = []
+    for i in 0..names.len() {
+        let short: str = names[i][3..].clone()
+        if verdicts[i] == .Keep { out.put("out/$short", input.take(names[i])?) }
+        rows.push(Measured {
+            name: move short,
+            verdict: "${verdicts[i]}".replace("Verdict.", "").replace("Keep", "keep").replace("Dark", "dark").replace("Blurred", "blurred").replace("Copy", "copy"),
+            sharpness: std.f64.round(measured[i].sharpness),
+            mean: std.f64.round(measured[i].mean),
+        })
+    }
+    out.put_text("pick.json", std.json.encode(rows))
+}
+
+/// Shows where the wall was found in every frame of a visit, to check by eye.
+priv fn op_look(input: Files, p: Params, mut out: Files) fails { Problem } {
+    let w = load_wall(input)?
+    let grid = grid_of(w)?
+    let v = load_visit(input, p.visit)?
+    let rows: Vec<FrameLook> = []
+    for placed in place_visit(input, w, p.visit, v)? {
+        let frame = decode(input, "visits/${p.visit}/${placed.file}")?
+        let flat = flatten_wall(frame, placed.quad, w.flat_width, w.flat_height)?
+        let base = "visits/${p.visit}/look/${placed.file}"
+        out.put("$base-outline.jpg", jpeg(outlined(frame, placed.quad))?)
+        out.put("$base-grid.jpg", jpeg(siteflights.vision.number_grid(siteflights.vision.draw_grid(flat.picture, grid), grid))?)
+        let of = frame_mark(input, w, "visits/${p.visit}/${placed.file}")?
+        rows.push(FrameLook { file: placed.file.clone(), how: placed.how.clone(), corners: corner_list(placed.quad), of: move of })
+    }
+    out.put_text("visits/${p.visit}/look/look.json", std.json.encode(rows))
+}
+
+/// A person's yes to the proposals `look` showed: all, or those in `frames`.
+priv fn op_confirm(input: Files, p: Params, mut out: Files) fails { Problem } {
+    let w = load_wall(input)?
+    let v = load_visit(input, p.visit)?
+    let name = "visits/${p.visit}/look/look.json"
+    if !input.has(name) { fail Problem { text: "run look first, and check its pictures: there is no $name" } }
+    let shown = json<Vec<FrameLook>>(input, name)?
+    let frames: Vec<FrameSpec> = []
+    let done: u64 = 0
+    for f in v.frames {
+        let corners = f.confirmed.clone()
+        let of: str = f.confirmed_of.clone()
+        for s in shown {
+            if s.file != f.file || s.how != "automatic line-up" { continue }
+            if p.frames.len() > 0 && !p.frames.contains(f.file) { continue }
+            if s.of != frame_mark(input, w, "visits/${p.visit}/${f.file}")? {
+                fail Problem { text: "visits/${p.visit}/${f.file} changed since look showed it: look again" }
+            }
+            let _ = quad_of(s.corners)?
+            corners = s.corners.clone()
+            of = s.of.clone()
+            done = done + 1
+        }
+        frames.push(FrameSpec { file: f.file.clone(), points: f.points.clone(), confirmed: move corners, confirmed_of: move of })
+    }
+    if done == 0 { fail Problem { text: "nothing to confirm: look showed no unconfirmed automatic line-up for those frames" } }
+    let text = std.json.format_pretty(std.json.encode(VisitFile { date: v.date.clone(), frames: move frames })) ?? ""
+    out.put_text("visits/${p.visit}/visit.json", text)
+}
+
+priv fn op_request(input: Files, p: Params, mut out: Files) fails { Problem } {
+    let w = load_wall(input)?
+    let built = build_visit(input, w, p.visit)?
+    put_request(mut out, w, p.visit, built)
+}
+
+/// Cell states of one visit from one answers file, without corrections: what a
+/// benchmark scores.
+priv fn op_cells(input: Files, p: Params, mut out: Files) fails { Problem } {
+    let w = load_wall(input)?
+    let r = visit_result(input, w, p.visit, p.answers, true)?
+    let cells: Vec<CellState> = []
+    for i in 0..r.decisions.len() {
+        let c = r.built.cells[i]
+        let picture = if c.reads.len() > 0 { c.reads[0].thumb } else { c.best.thumb }
+        cells.push(CellState {
+            row: c.row,
+            col: c.col,
+            state: if p.answers == "" && c.reads.len() > 0 { "" } else { r.decisions[i].state.code() },
+            by: r.decisions[i].by.clone(),
+            features: features(picture),
+        })
+    }
+    out.put_text("cells.json", std.json.encode(CellsFile { wall: w.name.clone(), visit: p.visit.clone(), cells: move cells }))
+}
+
+/// A person's value for one cell, added to the visit's corrections.
+priv fn op_correct(input: Files, p: Params, mut out: Files) fails { Problem } {
+    let w = load_wall(input)?
+    let _v = load_visit(input, p.visit)?
+    if p.floor == 0 || p.floor > w.floors || p.bay == 0 || p.bay > w.bays {
+        fail Problem { text: "floor is 1 to ${w.floors} and bay is 1 to ${w.bays}" }
+    }
+    let .Some(state) = parse_state(p.state) else {
+        fail Problem { text: "state must be open, window_in, clad, insulated or cant_see" }
+    }
+    let who: str = visible(p.by, MAX_NAME)
+    if who == "" { fail Problem { text: "a correction needs the name of the person making it" } }
+    if day_number(p.date) is .None { fail Problem { text: "a correction needs a date (YYYY-MM-DD)" } }
+    let grid = grid_mark(w)
+    if p.grid == "" {
+        fail Problem { text: "correct needs the grid you were looking at: pass \"grid\" from report.json or request.json" }
+    }
+    if p.grid != grid {
+        fail Problem { text: "the wall grid changed since that report was made: floor and bay numbers may now mean other cells. Run report again and check the cell." }
+    }
+    let old = load_corrections(input, w, p.visit)?
+    let list: Vec<Correction> = []
+    for c in old.corrections {
+        if c.floor != p.floor || c.bay != p.bay {
+            list.push(Correction { floor: c.floor, bay: c.bay, state: c.state.clone(), note: c.note.clone(), by: c.by.clone(), date: c.date.clone() })
+        }
+    }
+    list.push(Correction { floor: p.floor, bay: p.bay, state: state.code(), note: visible(p.note, 500), by: move who, date: p.date.clone() })
+    let text = std.json.format_pretty(std.json.encode(Corrections { wall: move grid, corrections: move list })) ?? ""
+    if text == "" || text.len() > MAX_JSON_BYTES { fail Problem { text: "the corrections file would be too large" } }
+    out.put_text("visits/${p.visit}/corrections.json", text)
+}
+
+priv fn op_report(input: Files, p: Params, mut out: Files) fails { Problem } {
+    let w = load_wall(input)?
+    let (from, to) = choose(input, p.from, p.to)?
+    let visits: Vec<VisitResult> = []
+    for id in [from, to] {
+        if id == "" { continue }
+        let answers = "visits/$id/answers.json"
+        if !input.has(answers) {
+            fail Problem { text: "no $answers: run request, then read the crops (answers.template.json works by hand)" }
+        }
+        visits.push(visit_result(input, w, id, answers, false)?)
+    }
+    put_report(mut out, w, visits)?
+}
+
+priv fn op_lineup(input: Files, p: Params, mut out: Files) fails { Problem } {
+    let quad = quad_of(p.corners)?
+    let gray = decode(input, "reference")?.to_gray()
+    let reference = try { siteflights.vision.prepare_reference(move gray, quad)? } catch {
+        _ => fail Problem { text: "the reference outline is not usable" },
+    }
+    let target = decode(input, "frame")?.to_gray()
+    let found = siteflights.vision.target_features(target)
+    let m = siteflights.vision.line_up(reference, target, found, siteflights.vision.Thresholds {})
+    let corners = if m.verdict == .Accepted { corner_list(m.quad) } else { [] }
+    out.put_text("lineup.json", std.json.encode(LineUpOut { needs_confirmation: m.verdict == .Accepted, verdict: "${m.verdict}".replace("Refusal.", ""), inliers: m.inliers, matches: m.matches, corners: move corners }))
+}
+
+priv fn op_flatten(input: Files, p: Params, mut out: Files) fails { Problem } {
+    let flat = flatten_wall(decode(input, "frame")?, quad_of(p.corners)?, p.width, p.height)?
+    out.put("flat.jpg", jpeg(flat.picture)?)
+}
+
+priv fn op_cell(input: Files, p: Params, mut out: Files) fails { Problem } {
+    let flat = flatten_wall(decode(input, "frame")?, quad_of(p.corners)?, p.width, p.height)?
+    let cut = try {
+        let grid = siteflights.vision.Grid.even(p.floors, p.bays)?
+        siteflights.vision.crop_cell(flat, grid, p.row, p.col)?
+    } catch {
+        _ => fail Problem { text: "no such cell" },
+    }
+    out.put("cell.jpg", jpeg(cut.picture)?)
+    out.put_text("seen.txt", "${std.f64.round(cut.seen * 1000.0) / 1000.0}")
+}
+
+/// Every operation of the engine: files in, files out, nothing else touched.
+pub fn run(op: str, input: Files) -> Files fails { Problem } {
+    let p = params(input)?
+    let out = Files.new()
+    if op == "measure" || op == "pick" {
+        op_pick(input, mut out)?
+    } else if op == "look" {
+        op_look(input, p, mut out)?
+    } else if op == "confirm" {
+        op_confirm(input, p, mut out)?
+    } else if op == "request" {
+        op_request(input, p, mut out)?
+    } else if op == "cells" {
+        op_cells(input, p, mut out)?
+    } else if op == "correct" {
+        op_correct(input, p, mut out)?
+    } else if op == "report" {
+        op_report(input, p, mut out)?
+    } else if op == "lineup" {
+        op_lineup(input, p, mut out)?
+    } else if op == "flatten" {
+        op_flatten(input, p, mut out)?
+    } else if op == "cell" {
+        op_cell(input, p, mut out)?
+    } else {
+        fail Problem { text: "unknown operation" }
+    }
+    out
+}
+
+/// The byte-buffer form the browser uses: an archive holding "op" and the input
+/// files, answered by an archive of output files, or of "error" alone.
+pub fn run_packed(bytes: [u8]) -> Vec<u8> {
+    let done = try {
+        let input = Files.unpack(bytes)?
+        let op = std.text.from_utf8_slice(input.take("op")?) ?? ""
+        run(op, input)?.pack()
+    } catch {
+        Problem { text } => {
+            let out = Files.new()
+            out.put_text("error", text)
+            out.pack()
+        },
+    }
+    done
+}

@@ -1,0 +1,75 @@
+namespace siteflights.cli
+
+/// Four hand-marked corners of the wall in one frame, in that frame's pixels:
+/// top left, top right, bottom right, bottom left as x,y pairs.
+@derive(std.Json)
+pub struct Mark {
+    frame: str,
+    corners: Vec<f64>,
+}
+
+/// Points marked on one month's flattened wall (`<month>-hand-flat.jpg`), as x,y
+/// pairs in a fixed order. The first month listed is the one the others are
+/// compared with.
+@derive(std.Json)
+pub struct Landmarks {
+    frame: str,
+    group: str,
+    points: Vec<f64>,
+}
+
+@derive(std.Json)
+pub struct Month {
+    name: str,
+    reference: str,
+    frames: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct Link {
+    from: str,
+    to: str,
+}
+
+/// The input of `proof`: what to line up with what, and the hand marks to judge by.
+@derive(std.Json)
+pub struct Plan {
+    wall: str,
+    flat_width: u64,
+    flat_height: u64,
+    cols: Vec<f64>,
+    rows: Vec<f64>,
+    max_corner_error: f64,
+    months: Vec<Month>,
+    links: Vec<Link>,
+    negatives: Vec<str>,
+    marks: Vec<Mark>,
+    /// Four places a person says are the same point in every month, in the order
+    /// top left, top right, bottom right, bottom left. Empty when the hand
+    /// corners already agree.
+    ties: Vec<Landmarks>,
+    /// Other points, not used to line up, that measure how far cells drift.
+    landmarks: Vec<Landmarks>,
+}
+
+/// One line-up attempt as written to disk.
+@derive(std.Json)
+pub struct Attempt {
+    kind: str,
+    from: str,
+    to: str,
+    verdict: str,
+    matches: u64,
+    inliers: u64,
+    rms: f64,
+    spread: u64,
+    rival: u64,
+    agreement: f64,
+    lead: f64,
+    /// Wall corners found in the target frame; empty when no map was found.
+    corners: Vec<f64>,
+    /// Largest corner error in flat pixels against the hand mark, -1 if unmarked.
+    error: f64,
+    /// Accepted by the engine and within the error limit.
+    correct: bool,
+}

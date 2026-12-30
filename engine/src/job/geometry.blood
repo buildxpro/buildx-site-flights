@@ -1,0 +1,241 @@
+namespace siteflights.job
+
+/// The words every refusal and the README use.
+pub const TAP: str = "Tap the same four fixed things as in the reference (for example four window corners), in the same order: top left, top right, bottom right, bottom left, and put them in that frame's \"points\" in visit.json."
+
+priv const BAD_ORDER: str = "points must be eight numbers, x,y four times: top left, top right, bottom right, bottom left, starting from the top left as the picture is seen (floor and bay numbers follow this order)"
+
+pub fn quad_of(v: Vec<f64>) -> siteflights.vision.Quad fails { Problem } {
+    if v.len() != 8 { fail Problem { text: BAD_ORDER.clone() } }
+    for x in v {
+        if !(x > -100000.0 && x < 100000.0) { fail Problem { text: BAD_ORDER.clone() } }
+    }
+    let q = siteflights.vision.Quad {
+        tl: .{ x: v[0], y: v[1] },
+        tr: .{ x: v[2], y: v[3] },
+        br: .{ x: v[4], y: v[5] },
+        bl: .{ x: v[6], y: v[7] },
+    }
+    if !q.convex() || !q.upright() { fail Problem { text: BAD_ORDER.clone() } }
+    q
+}
+
+/// The reference wall outline and the four fixed points, in the reference frame.
+pub struct Anchors {
+    wall: siteflights.vision.Quad,
+    points: siteflights.vision.Quad,
+}
+
+pub fn anchors(w: WallFile) -> Anchors fails { Problem } {
+    let wall = quad_of(w.reference.wall)?
+    let points = if w.reference.points.len() == 0 { wall } else { quad_of(w.reference.points)? }
+    if points.area() < wall.area() * 0.03 {
+        fail Problem { text: "the four fixed points are bunched together; pick four that are far apart on the wall" }
+    }
+    Anchors { wall, points }
+}
+
+/// Where the wall is in a frame, from the four points tapped there.
+pub fn wall_from_points(a: Anchors, tapped: Vec<f64>) -> siteflights.vision.Quad fails { Problem } {
+    let there = quad_of(tapped)?
+    if there.area() < 400.0 { fail Problem { text: "the four tapped points are too close together. $TAP" } }
+    let .Some(map) = siteflights.vision.quad_to_quad(a.points, there) else { fail Problem { text: "those four points do not make a shape the wall can be mapped from. $TAP" } }
+    let .Some(quad) = map.apply_quad(a.wall) else { fail Problem { text: "those four points put part of the wall behind the camera. $TAP" } }
+    if !quad.convex() || !quad.upright() { fail Problem { text: "those four points fold or turn the wall over. $TAP" } }
+    quad
+}
+
+/// A picture that already has a known wall outline, for automatic line-up.
+pub struct Known {
+    file: str,
+    reference: siteflights.vision.Reference,
+}
+
+pub struct Placed {
+    file: str,
+    quad: siteflights.vision.Quad,
+    /// "tapped points", "reference frame", "confirmed line-up" or the proposal
+    /// "automatic line-up".
+    how: str,
+}
+
+pub fn decode(files: Files, name: str) -> siteflights.vision.Picture fails { Problem } {
+    let bytes = files.take(name)?
+    try { siteflights.vision.decode_picture(bytes)? } catch {
+        siteflights.vision.VisionError.TooLarge => fail Problem { text: "$name: picture too large (limit 20 million pixels)" },
+        siteflights.vision.VisionError.TooSmall => fail Problem { text: "$name: picture too small" },
+        siteflights.vision.VisionError.Rotated => fail Problem { text: "$name has a camera rotation tag (EXIF orientation), so its corners would be read on the unturned picture. Turn it upright, save it without the tag, then try again." },
+        _ => fail Problem { text: "$name is not a readable JPEG, PNG or BMP" },
+    }
+}
+
+priv fn prepare(gray: siteflights.vision.Gray, quad: siteflights.vision.Quad) -> siteflights.vision.Reference fails { Problem } {
+    let copy = siteflights.vision.Gray { w: gray.w, h: gray.h, px: gray.px.clone() }
+    try { siteflights.vision.prepare_reference(move copy, quad)? } catch {
+        _ => fail Problem { text: "the reference outline is not usable" },
+    }
+}
+
+/// Finds the wall in every frame of a visit: tapped points first, then automatic
+/// line-up against the reference and against tapped frames of the same visit.
+/// A frame that cannot be placed is a refusal, never a guess.
+pub fn place_visit(files: Files, w: WallFile, id: str, v: VisitFile) -> Vec<Placed> fails { Problem } {
+    let a = anchors(w)?
+    let placed: Vec<Option<siteflights.vision.Quad>> = []
+    let how: Vec<str> = []
+    let open: u64 = 0
+    for f in v.frames {
+        if f.points.len() > 0 {
+            placed.push(.Some(wall_from_points(a, f.points)?))
+            how.push("tapped points")
+        } else if id == w.reference.visit && f.file == w.reference.frame {
+            placed.push(.Some(a.wall))
+            how.push("reference frame")
+        } else if f.confirmed.len() > 0 {
+            if f.confirmed_of != frame_mark(files, w, "visits/$id/${f.file}")? {
+                fail Problem { text: "visits/$id/${f.file}: the picture or the wall changed since it was confirmed. Remove its \"confirmed\" entry in visit.json, look again, then confirm." }
+            }
+            placed.push(.Some(quad_of(f.confirmed)?))
+            how.push("confirmed line-up")
+        } else {
+            placed.push(.None)
+            how.push("")
+            open = open + 1
+        }
+    }
+    if open > 0 {
+        let known: Vec<Known> = []
+        let ref_name = "visits/${w.reference.visit}/${w.reference.frame}"
+        let ref_gray = decode(files, ref_name)?.to_gray()
+        known.push(Known { file: ref_name.clone(), reference: prepare(ref_gray, a.wall)? })
+        for i in 0..v.frames.len() {
+            if placed[i] is .Some(quad) && how[i] == "tapped points" {
+                let name = "visits/$id/${v.frames[i].file}"
+                known.push(Known { file: name.clone(), reference: prepare(decode(files, name)?.to_gray(), quad)? })
+            }
+        }
+        for i in 0..v.frames.len() {
+            if placed[i] is .Some(_) { continue }
+            let name = "visits/$id/${v.frames[i].file}"
+            let gray = decode(files, name)?.to_gray()
+            let features = siteflights.vision.target_features(gray)
+            let why = ""
+            for k in known {
+                let m = siteflights.vision.line_up(k.reference, gray, features, siteflights.vision.Thresholds {})
+                if m.verdict == .Accepted {
+                    placed[i] = .Some(m.quad)
+                    how[i] = "automatic line-up"
+                    break
+                }
+                if why == "" { why = "${m.verdict}" }
+            }
+            if placed[i] is .None {
+                fail Problem { text: "$name: could not line this frame up by itself ($why, ${m_note()}). $TAP" }
+            }
+        }
+    }
+    let out: Vec<Placed> = []
+    for i in 0..v.frames.len() {
+        let .Some(quad) = placed[i] else { fail Problem { text: "a frame was not placed. $TAP" } }
+        out.push(Placed { file: v.frames[i].file.clone(), quad, how: how[i].clone() })
+    }
+    out
+}
+
+priv fn m_note() -> str { "which is normal between visits weeks apart" }
+
+pub fn flatten_wall(src: siteflights.vision.Picture, quad: siteflights.vision.Quad, w: u64, h: u64) -> siteflights.vision.Flat fails { Problem } {
+    try { siteflights.vision.flatten(src, quad, w, h)? } catch {
+        _ => fail Problem { text: "the wall outline cannot be flattened" },
+    }
+}
+
+pub fn jpeg(p: siteflights.vision.Picture) -> Vec<u8> fails { Problem } {
+    try { siteflights.vision.encode_jpeg(p, 88u32)? } catch {
+        _ => fail Problem { text: "could not write a picture" },
+    }
+}
+
+/// The frame with the wall outline drawn on it.
+pub fn outlined(p: siteflights.vision.Picture, q: siteflights.vision.Quad) -> siteflights.vision.Picture {
+    let out = siteflights.vision.Picture { w: p.w, h: p.h, px: p.px.clone() }
+    let c = q.points()
+    for i in 0..4u64 {
+        let a = c[i]
+        let b = c[(i + 1) % 4]
+        let steps = std.num.min((std.f64.abs(b.x - a.x) + std.f64.abs(b.y - a.y)).to_u64() + 1, 20_000)
+        for s in 0..steps + 1 {
+            let t = s.to_f64() / steps.to_f64()
+            let x = a.x + (b.x - a.x) * t
+            let y = a.y + (b.y - a.y) * t
+            if x < 0.0 || y < 0.0 { continue }
+            for dy in 0..3u64 {
+                for dx in 0..3u64 {
+                    out.set(x.to_u64() + dx, y.to_u64() + dy, 255u8, 230u8, 0u8)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Box-average shrink so the longer side is at most `side`.
+pub fn shrink(p: siteflights.vision.Picture, side: u64) -> siteflights.vision.Picture {
+    let longest = std.num.max(p.w, p.h)
+    if longest <= side || side == 0 { return siteflights.vision.Picture { w: p.w, h: p.h, px: p.px.clone() } }
+    let k = (longest + side - 1) / side
+    let w = std.num.max(p.w / k, 1)
+    let h = std.num.max(p.h / k, 1)
+    let out = siteflights.vision.Picture.blank(w, h)
+    for y in 0..h {
+        for x in 0..w {
+            let sum: [u64; 3] = [0, 0, 0]
+            let n: u64 = 0
+            for j in 0..k {
+                for i in 0..k {
+                    let sx = x * k + i
+                    let sy = y * k + j
+                    if sx >= p.w || sy >= p.h { continue }
+                    let at = (sy * p.w + sx) * 4
+                    for c in 0..3u64 {
+                        sum[c] = sum[c] + p.px[at + c].to_u64()
+                    }
+                    n = n + 1
+                }
+            }
+            if n == 0 { continue }
+            out.set(x, y, (sum[0] / n).to_u8(), (sum[1] / n).to_u8(), (sum[2] / n).to_u8())
+        }
+    }
+    out
+}
+
+/// Area-average shrink so the longer side is exactly `side`, or left as it is
+/// when it is already no longer.
+pub fn fit(move p: siteflights.vision.Picture, side: u64) -> siteflights.vision.Picture {
+    let longest = std.num.max(p.w, p.h)
+    if longest <= side || side == 0 { return p }
+    let w = std.num.max((p.w * side + longest / 2) / longest, 1)
+    let h = std.num.max((p.h * side + longest / 2) / longest, 1)
+    let out = siteflights.vision.Picture.blank(w, h)
+    for y in 0..h {
+        let y0 = y * p.h / h
+        let y1 = std.num.max((y + 1) * p.h / h, y0 + 1)
+        for x in 0..w {
+            let x0 = x * p.w / w
+            let x1 = std.num.max((x + 1) * p.w / w, x0 + 1)
+            let sum: [u64; 3] = [0, 0, 0]
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let at = (sy * p.w + sx) * 4
+                    for c in 0..3u64 {
+                        sum[c] = sum[c] + p.px[at + c].to_u64()
+                    }
+                }
+            }
+            let n = (x1 - x0) * (y1 - y0)
+            out.set(x, y, (sum[0] / n).to_u8(), (sum[1] / n).to_u8(), (sum[2] / n).to_u8())
+        }
+    }
+    out
+}

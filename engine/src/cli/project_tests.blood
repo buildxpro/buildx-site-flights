@@ -1,0 +1,134 @@
+namespace siteflights.cli
+
+// A project folder handed over by someone else may hold links. Nothing outside
+// the folder is read or written through them.
+
+priv const WALL: str = "[90,70,550,70,550,410,90,410]"
+
+priv fn picture() -> Vec<u8> fails { siteflights.job.Problem } {
+    siteflights.job.jpeg(siteflights.vision.Picture.blank(640, 480))?
+}
+
+/// A two-visit project with four tapped points, made under `root`.
+priv fn make(root: str) needs { std.sys.Fs } fails { std.sys.IoError, siteflights.job.Problem } {
+    std.sys.Fs.make_dir_all("$root/visits/may")?
+    std.sys.Fs.make_dir_all("$root/visits/june")?
+    std.sys.write_text("$root/wall.json", "{\"name\":\"W\",\"floors\":2,\"bays\":3,\"flat_width\":240,\"flat_height\":160,\"reference\":{\"visit\":\"may\",\"frame\":\"a.jpg\",\"wall\":$WALL}}")?
+    std.sys.write_text("$root/visits/may/visit.json", "{\"date\":\"2026-05-01\",\"frames\":[{\"file\":\"a.jpg\"}]}")?
+    std.sys.write_text("$root/visits/june/visit.json", "{\"date\":\"2026-06-01\",\"frames\":[{\"file\":\"b.jpg\",\"points\":$WALL}]}")?
+    std.sys.Fs.write("$root/visits/may/a.jpg", picture()?)?
+    std.sys.Fs.write("$root/visits/june/b.jpg", picture()?)?
+}
+
+priv fn refused(command: str, root: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    try {
+        if command == "look" { look(root, "june")? }
+        if command == "request" { request(root, "june")? }
+        if command == "correct" { correct(root, "june", "1", "1", "clad", "Sam", "")? }
+        if command == "report" { report(root, "", "")? }
+        ""
+    } catch {
+        siteflights.job.Problem { text } => text.clone(),
+        std.sys.IoError => "io",
+    }
+}
+
+priv fn scratch() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("wd")?
+    std.r#test.TempDir.keep(move dir)
+}
+
+priv fn leaves(refusal: str) -> bool { refusal.contains("outside the project") }
+
+test "links that leave the project are refused for reading" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        let root = "$tmp/p"
+        make(root)?
+        // A picture, then a whole visit folder, pointing somewhere else.
+        std.sys.Fs.write("$tmp/secret.jpg", picture()?)?
+        std.sys.Fs.remove("$root/visits/june/b.jpg")?
+        std.sys.Fs.symlink("$tmp/secret.jpg", "$root/visits/june/b.jpg")?
+        for command in ["look", "request", "report"] {
+            assert leaves(refused(command, root))
+        }
+        std.sys.Fs.remove("$root/visits/june/b.jpg")?
+        std.sys.Fs.write("$root/visits/june/b.jpg", picture()?)?
+        std.sys.Fs.rename("$root/visits/june", "$tmp/june")?
+        std.sys.Fs.symlink("$tmp/june", "$root/visits/june")?
+        for command in ["look", "request", "report", "correct"] {
+            assert leaves(refused(command, root))
+        }
+        std.sys.Fs.remove_tree(tmp)?
+    }
+}
+
+test "links that leave the project are refused for writing" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        let root = "$tmp/p"
+        make(root)?
+        let away = "$tmp/away"
+        std.sys.Fs.make_dir_all(away)?
+        std.sys.Fs.symlink(away, "$root/visits/june/look")?
+        std.sys.Fs.symlink(away, "$root/report")?
+        // A link to a file that is not there yet.
+        std.sys.Fs.symlink("$away/corrections.json", "$root/visits/june/corrections.json")?
+        assert leaves(refused("look", root))
+        assert leaves(refused("report", root))
+        assert leaves(refused("correct", root))
+        assert std.sys.Fs.list(away)?.len() == 0
+        std.sys.Fs.remove_tree(tmp)?
+    }
+}
+
+test "a project reached through a link, with links inside it, works" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        make("$tmp/p")?
+        std.sys.Fs.symlink("$tmp/p", "$tmp/link")?
+        std.sys.Fs.rename("$tmp/p/visits/june/b.jpg", "$tmp/p/b.jpg")?
+        std.sys.Fs.symlink("../../b.jpg", "$tmp/p/visits/june/b.jpg")?
+        assert refused("request", "$tmp/link") == ""
+        assert std.sys.Fs.exists("$tmp/p/visits/june/request/request.json")?
+        std.sys.Fs.remove_tree(tmp)?
+    }
+}
+
+test "a correction is refused once wall.json no longer matches what was read" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        let root = "$tmp/p"
+        make(root)?
+        assert refused("correct", root).contains("run report (or request) first")
+        assert refused("request", root) == ""
+        assert refused("correct", root) == ""
+        std.sys.Fs.remove("$root/visits/june/corrections.json")?
+        // A third floor: floor 1, bay 1 is now another part of the wall.
+        let wall = std.sys.Fs.read_text("$root/wall.json")?
+        std.sys.write_text("$root/wall.json", wall.replace("\"floors\":2", "\"floors\":3"))?
+        assert refused("correct", root).contains("wall grid changed")
+        assert !std.sys.Fs.exists("$root/visits/june/corrections.json")?
+        std.sys.Fs.remove_tree(tmp)?
+    }
+}
+
+test "a stray file in visits and crops of an earlier grid do not stay in the way" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        let root = "$tmp/p"
+        make(root)?
+        std.sys.write_text("$root/visits/notes.txt", "see the site log")?
+        assert refused("request", root) == ""
+        std.sys.write_text("$root/visits/june/request/crops/mine.jpg", "kept")?
+        assert std.sys.Fs.exists("$root/visits/june/request/crops/r1c2-0.jpg")?
+        let wall = std.sys.Fs.read_text("$root/wall.json")?
+        std.sys.write_text("$root/wall.json", wall.replace("\"bays\":3", "\"bays\":2"))?
+        assert refused("request", root) == ""
+        assert !std.sys.Fs.exists("$root/visits/june/request/crops/r1c2-0.jpg")?
+        assert !std.sys.Fs.exists("$root/visits/june/request/context/r1c2-0.jpg")?
+        assert std.sys.Fs.exists("$root/visits/june/request/crops/r1c1-0.jpg")?
+        assert std.sys.Fs.exists("$root/visits/june/request/crops/mine.jpg")?
+        std.sys.Fs.remove_tree(tmp)?
+    }
+}

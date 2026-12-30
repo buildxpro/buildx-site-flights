@@ -1,0 +1,5 @@
+.blood/
+target/
+out/
+frames/
+__pycache__/

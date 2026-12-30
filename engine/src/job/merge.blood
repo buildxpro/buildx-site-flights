@@ -1,0 +1,276 @@
+namespace siteflights.job
+
+pub struct Decision {
+    state: State,
+    /// What the readings alone said.
+    reading: State,
+    /// "reader", "person" or "outside picture".
+    by: str,
+    note: str,
+    /// What was read from each of the cell's pictures, in their order.
+    each: Vec<str> = [],
+    /// What each reader said about the cell.
+    said: Vec<Said> = [],
+    /// The state shown rests on a single reader.
+    read_once: bool = false,
+    /// Who set the cell by hand, and when. Empty for older corrections.
+    set_name: str = "",
+    set_date: str = "",
+}
+
+/// One reader's answer for one cell. `state` is a state, "differs" when its two
+/// pictures were read differently, or "no_answer"; `pictures` has one of the
+/// states or "no_answer" for each picture.
+@derive(std.Json)
+pub struct Said {
+    reader: str,
+    state: str,
+    pictures: Vec<str>,
+}
+
+pub struct ReaderRead {
+    name: str,
+    states: Map<str, State>,
+}
+
+priv fn other_crops(name: str) -> Problem {
+    Problem { text: "$name was made for a different set of crops (the frames, points or wall changed). Run request again and read the new crops." }
+}
+
+/// The readers of an answers file, refused unless it belongs to exactly these
+/// crops. An answers file of an earlier engine may only give states.
+pub fn readings_of(a: Answers, b: Built, name: str) -> Vec<ReaderRead> fails { Problem } {
+    if a.version != 1 { fail Problem { text: "$name: version ${a.version} is not one this engine knows (use 1)" } }
+    let old = a.request != b.request && a.request == b.old_request
+    if a.request != b.request && !old { fail other_crops(name) }
+    let known: Set<str> = Set.new()
+    for c in b.cells {
+        for n in 0..c.reads.len() {
+            let _ = known.insert(read_id(c.row, c.col, n))
+        }
+    }
+    let out: Vec<ReaderRead> = []
+    if a.readers is .Some(list) {
+        if old { fail other_crops(name) }
+        if a.readings is .Some(_) { fail Problem { text: "$name: give \"readers\" or \"readings\", not both" } }
+        if list.len() < 1 || list.len() > 2 { fail Problem { text: "$name: give one or two readers" } }
+        for r in list {
+            let who: str = clean(r.reader, 120).trim().clone()
+            if who == "" { fail Problem { text: "$name: every reader needs a name" } }
+            for o in out {
+                if o.name == who { fail Problem { text: "$name: two readers have the same name" } }
+            }
+            let states = states_of(r.readings, known, false, name)?
+            out.push(ReaderRead { name: move who, states: move states })
+        }
+    } else {
+        let .Some(readings) = a.readings else { fail Problem { text: "$name has no \"readings\"" } }
+        out.push(ReaderRead { name: clean(a.reader, 120), states: states_of(readings, known, old, name)? })
+    }
+    out
+}
+
+priv fn states_of(readings: Vec<Reading>, known: Set<str>, old: bool, name: str) -> Map<str, State> fails { Problem } {
+    let seen: Set<str> = Set.new()
+    let out: Map<str, State> = Map.new()
+    for r in readings {
+        if !known.contains(r.id) { fail Problem { text: "$name: unknown reading id \"${clean(r.id, 40)}\"" } }
+        if !seen.insert(r.id.clone()) { fail Problem { text: "$name: ${r.id} is answered twice" } }
+        let facts = r.hidden != "" || r.openings != "" || r.face != ""
+        if facts && old { fail other_crops(name) }
+        if r.state != "" {
+            if facts { fail Problem { text: "$name: ${r.id} gives both a state and facts; keep one" } }
+            let .Some(state) = parse_state(r.state) else {
+                fail Problem { text: "$name: ${r.id} has state \"${clean(r.state, 40)}\"; use open, window_in, clad, insulated or cant_see" }
+            }
+            out.insert(r.id.clone(), state)
+        } else if state_from_facts(r.hidden, r.openings, r.face) is .Some(state) {
+            out.insert(r.id.clone(), state)
+        }
+    }
+    out
+}
+
+/// What one reader said about one cell that has at least one picture.
+priv fn said_of(c: BuiltCell, r: ReaderRead) -> Said {
+    let pictures: Vec<str> = []
+    let got: Vec<State> = []
+    for n in 0..c.reads.len() {
+        if r.states.lookup(read_id(c.row, c.col, n)) is .Some(s) {
+            got.push(s)
+            pictures.push(s.code())
+        } else {
+            pictures.push("no_answer")
+        }
+    }
+    let state: str = if got.len() < c.reads.len() {
+        "no_answer"
+    } else if got.len() == 2 && got[0] != got[1] {
+        "differs"
+    } else {
+        got[0].code()
+    }
+    Said { reader: r.name.clone(), state: move state, pictures: move pictures }
+}
+
+/// A state code, "no_answer" or "differs" in the words a person reads.
+pub fn said_words(code: str) -> str {
+    if parse_state(code) is .Some(s) { return s.words() }
+    let words: str = if code == "differs" { "its two pictures differ" } else { "no answer" }
+    words
+}
+
+priv fn answered(s: Said) -> bool {
+    for p in s.pictures {
+        if p != "no_answer" { return true }
+    }
+    false
+}
+
+/// One cell: a person's value wins; else the readers. Two readers must say the
+/// same state, and each must say it of both its pictures; anything else is
+/// "Check this".
+pub fn decide(c: BuiltCell, floors: u64, readers: Vec<ReaderRead>, fixes: Corrections) -> Decision {
+    let state = State.Check
+    let by = "reader"
+    let note = ""
+    let each: Vec<str> = []
+    let said: Vec<Said> = []
+    let read_once = false
+    if c.reads.len() == 0 {
+        state = .CantSee
+        by = "outside picture"
+        note = "most of the cell is outside every frame"
+    } else {
+        for r in readers {
+            said.push(said_of(c, r))
+        }
+        for n in 0..c.reads.len() {
+            let parts: Vec<str> = []
+            for s in said {
+                let words: str = if s.pictures[n] == "no_answer" { "not read" } else { said_words(s.pictures[n]) }
+                parts.push(if said.len() == 1 { move words } else { "${s.reader}: $words" })
+            }
+            each.push(if parts.len() == 0 { "not read" } else { std.text.join(parts, ", ") })
+        }
+        if said.len() == 2 {
+            if parse_state(said[0].state) is .Some(a) && parse_state(said[1].state) is .Some(b) {
+                if a == b { state = a } else { note = "the two readers differ" }
+            } else {
+                note = if !answered(said[0]) && !answered(said[1]) { "no reading yet" } else { "a reader gave no full answer" }
+            }
+        } else if said.len() == 0 || !answered(said[0]) {
+            note = "no reading yet"
+        } else {
+            if parse_state(said[0].state) is .Some(s) {
+                state = s
+                read_once = true
+            } else if said[0].state == "differs" {
+                note = "two pictures read differently: ${said_words(said[0].pictures[0])} and ${said_words(said[0].pictures[1])}"
+            } else {
+                note = "only one of two pictures was read"
+            }
+        }
+    }
+    let reading = state
+    let set_name = ""
+    let set_date = ""
+    for f in fixes.corrections {
+        if f.floor == floors - c.row && f.bay == c.col + 1 && parse_state(f.state) is .Some(s) {
+            state = s
+            by = "person"
+            note = visible(f.note, 500)
+            set_name = visible(f.by, MAX_NAME)
+            set_date = clean(f.date, 10)
+            read_once = false
+        }
+    }
+    Decision { state, reading, by: by.clone(), note: note.clone(), each: move each, said: move said, read_once, set_name: set_name.clone(), set_date: set_date.clone() }
+}
+
+/// "same", "changed", "back" (a step backwards, for a person) or "unknown".
+pub fn change(before: State, after: State) -> str {
+    let out = "unknown"
+    if before.rank() is .Some(a) && after.rank() is .Some(b) {
+        out = if a == b { "same" } else if b < a { "back" } else { "changed" }
+    }
+    out.clone()
+}
+
+pub struct VisitResult {
+    id: str,
+    date: str,
+    reader: str,
+    readers: Vec<str>,
+    built: Built,
+    decisions: Vec<Decision>,
+}
+
+/// One visit with its readings and, unless `plain`, its corrections.
+pub fn visit_result(files: Files, w: WallFile, id: str, answers: str, plain: bool) -> VisitResult fails { Problem } {
+    let v = load_visit(files, id)?
+    let built = build_visit(files, w, id)?
+    let readers: Vec<ReaderRead> = []
+    if answers != "" {
+        readers = readings_of(load_answers(files, answers)?, built, answers)?
+    }
+    let names: Vec<str> = []
+    for r in readers {
+        names.push(r.name.clone())
+    }
+    let reader: str = if names.len() == 0 { "not read" } else { std.text.join(names, " and ") }
+    let fixes = if plain { Corrections { corrections: [] } } else { load_corrections(files, w, id)? }
+    let decisions: Vec<Decision> = []
+    for c in built.cells {
+        decisions.push(decide(c, w.floors, readers, fixes))
+    }
+    VisitResult { id: id.clone(), date: v.date.clone(), reader: move reader, readers: move names, built: move built, decisions: move decisions }
+}
+
+/// Visit ids found among the files, oldest first.
+pub fn visits_by_date(files: Files) -> Vec<str> fails { Problem } {
+    let dated: Vec<(str, str)> = []
+    for name in files.names() {
+        if !name.starts_with("visits/") || !name.ends_with("/visit.json") { continue }
+        let parts = name.split("/")
+        if parts.len() != 3 { continue }
+        let v = load_visit(files, parts[1])?
+        dated.push((v.date.clone(), parts[1].clone()))
+    }
+    if dated.len() > MAX_VISITS { fail Problem { text: "too many visits" } }
+    let keys: Vec<str> = []
+    for d in dated {
+        keys.push("${d.0}/${d.1}")
+    }
+    keys.sort()
+    let out: Vec<str> = []
+    for k in keys {
+        let parts = k.split("/")
+        out.push(parts[1].clone())
+    }
+    out
+}
+
+/// The two visits a report compares: the ones asked for, else the latest two by
+/// date. `from` is empty when there is only one visit.
+pub fn choose(files: Files, from: str, to: str) -> (str, str) fails { Problem } {
+    let all = visits_by_date(files)?
+    if all.len() == 0 { fail Problem { text: "no visits: add visits/NAME/visit.json" } }
+    for id in [from.clone(), to.clone()] {
+        if id != "" && !all.contains(id) { fail Problem { text: "no visit called \"${clean(id, 80)}\"" } }
+    }
+    let after = if to == "" { all[all.len() - 1].clone() } else { to.clone() }
+    let before = from.clone()
+    if before == "" {
+        for i in 0..all.len() {
+            if all[i] == after && i > 0 { before = all[i - 1].clone() }
+        }
+    }
+    if before == after { fail Problem { text: "pick two different visits" } }
+    // `all` is oldest first: progress only runs forward, whatever order was asked.
+    for i in 0..all.len() {
+        if all[i] == before { break }
+        if all[i] == after && before != "" { return (move after, move before) }
+    }
+    (move before, move after)
+}

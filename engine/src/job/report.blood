@@ -1,0 +1,276 @@
+namespace siteflights.job
+
+priv struct Tally {
+    open: Vec<u64>,
+    window_in: Vec<u64>,
+    insulated: Vec<u64>,
+    clad: Vec<u64>,
+    seen: Vec<u64>,
+    cant_see: Vec<u64>,
+    check: Vec<u64>,
+}
+
+/// Cells of one visit on one floor (1 is the bottom), or the whole wall for 0.
+priv fn tally(w: WallFile, r: VisitResult, floor: u64) -> Tally {
+    let t = Tally { open: [], window_in: [], insulated: [], clad: [], seen: [], cant_see: [], check: [] }
+    for i in 0..r.decisions.len() {
+        if floor != 0 && w.floors - r.built.cells[i].row != floor { continue }
+        match r.decisions[i].state {
+            .Open => {
+                t.open.push(i)
+                t.seen.push(i)
+            },
+            .WindowIn => {
+                t.window_in.push(i)
+                t.seen.push(i)
+            },
+            .Insulated => {
+                t.insulated.push(i)
+                t.seen.push(i)
+            },
+            .Clad => {
+                t.clad.push(i)
+                t.seen.push(i)
+            },
+            .CantSee => t.cant_see.push(i),
+            .Check => t.check.push(i),
+        }
+    }
+    t
+}
+
+@derive(std.Json)
+struct Counts {
+    floor: u64,
+    open: u64,
+    window_in: u64,
+    insulated: u64,
+    clad: u64,
+    seen: u64,
+    cant_see: u64,
+    check: u64,
+}
+
+@derive(std.Json)
+struct VisitSummary {
+    visit: str,
+    date: str,
+    reader: str,
+    readers: Vec<str>,
+    /// Cells whose state rests on a single reader.
+    read_once: u64,
+    wall: Counts,
+    floors: Vec<Counts>,
+}
+
+@derive(std.Json)
+struct CellReport {
+    floor: u64,
+    bay: u64,
+    row: u64,
+    col: u64,
+    before: str,
+    after: str,
+    change: str,
+    before_reading: str,
+    after_reading: str,
+    before_by: str,
+    after_by: str,
+    note: str,
+    before_note: str,
+    set_name: str,
+    set_date: str,
+    before_set_name: str,
+    before_set_date: str,
+    read_once: bool,
+    before_read_once: bool,
+    readers: Vec<Said>,
+    before_readers: Vec<Said>,
+}
+
+@derive(std.Json)
+struct PlannedReport {
+    floor: u64,
+    state: str,
+    date: str,
+    reached: u64,
+    seen: u64,
+    /// Days from the planned date to the visit; 0 unless the visit is later and
+    /// not every seen cell got there.
+    days_after: u64,
+}
+
+@derive(std.Json)
+struct ReportFile {
+    wall: str,
+    credit: str,
+    /// What floor and bay numbers mean; `correct` takes it as `grid`.
+    grid: str,
+    visits: Vec<VisitSummary>,
+    cells: Vec<CellReport>,
+    planned: Vec<PlannedReport>,
+}
+
+priv fn counts(floor: u64, t: Tally) -> Counts {
+    Counts {
+        floor,
+        open: t.open.len(),
+        window_in: t.window_in.len(),
+        insulated: t.insulated.len(),
+        clad: t.clad.len(),
+        seen: t.seen.len(),
+        cant_see: t.cant_see.len(),
+        check: t.check.len(),
+    }
+}
+
+priv fn summary(w: WallFile, r: VisitResult) -> VisitSummary {
+    let floors: Vec<Counts> = []
+    for f in 1..w.floors + 1 {
+        floors.push(counts(f, tally(w, r, f)))
+    }
+    let once: u64 = 0
+    for d in r.decisions {
+        if d.read_once { once = once + 1 }
+    }
+    VisitSummary {
+        readers: r.readers.clone(),
+        read_once: once,
+        visit: r.id.clone(),
+        date: r.date.clone(),
+        reader: r.reader.clone(),
+        wall: counts(0, tally(w, r, 0)),
+        floors: move floors,
+    }
+}
+
+priv fn planned_of(w: WallFile, after: VisitResult) -> Vec<PlannedReport> {
+    let out: Vec<PlannedReport> = []
+    for p in w.planned {
+        let .Some(want) = parse_state(p.state) else { continue }
+        let t = tally(w, after, p.floor)
+        let reached: u64 = 0
+        for i in t.seen {
+            if (after.decisions[i].state.rank() ?? 0) >= (want.rank() ?? 0) { reached = reached + 1 }
+        }
+        let days: u64 = 0
+        if day_number(p.date) is .Some(due) && day_number(after.date) is .Some(now) && now > due && t.seen.len() > 0 && reached < t.seen.len() {
+            days = now - due
+        }
+        out.push(PlannedReport { floor: p.floor, state: want.code(), date: p.date.clone(), reached, seen: t.seen.len(), days_after: days })
+    }
+    out
+}
+
+/// The two visits in one record. `before` is empty for a first visit.
+priv fn record_of(w: WallFile, visits: Vec<VisitResult>) -> ReportFile {
+    let after = visits.len() - 1
+    let summaries: Vec<VisitSummary> = []
+    for v in visits {
+        summaries.push(summary(w, v))
+    }
+    let cells: Vec<CellReport> = []
+    for i in 0..visits[after].decisions.len() {
+        let c = visits[after].built.cells[i]
+        let has_before = visits.len() == 2
+        let now = visits[after].decisions[i].state
+        let note: str = visits[after].decisions[i].note.clone()
+        cells.push(CellReport {
+            floor: w.floors - c.row,
+            bay: c.col + 1,
+            row: c.row,
+            col: c.col,
+            before: if has_before { visits[0].decisions[i].state.code() } else { "" },
+            after: now.code(),
+            change: if has_before { change(visits[0].decisions[i].state, now) } else { "unknown" },
+            before_reading: if has_before { visits[0].decisions[i].reading.code() } else { "" },
+            after_reading: visits[after].decisions[i].reading.code(),
+            before_by: if has_before { visits[0].decisions[i].by.clone() } else { "" },
+            after_by: visits[after].decisions[i].by.clone(),
+            note: move note,
+            before_note: if has_before { visits[0].decisions[i].note.clone() } else { "" },
+            set_name: visits[after].decisions[i].set_name.clone(),
+            set_date: visits[after].decisions[i].set_date.clone(),
+            before_set_name: if has_before { visits[0].decisions[i].set_name.clone() } else { "" },
+            before_set_date: if has_before { visits[0].decisions[i].set_date.clone() } else { "" },
+            read_once: visits[after].decisions[i].read_once,
+            before_read_once: has_before && visits[0].decisions[i].read_once,
+            readers: said_copy(visits[after].decisions[i].said),
+            before_readers: if has_before { said_copy(visits[0].decisions[i].said) } else { [] },
+        })
+    }
+    ReportFile {
+        wall: clean(w.name, 200),
+        credit: clean(w.credit, 300),
+        grid: grid_mark(w),
+        visits: move summaries,
+        cells: move cells,
+        planned: planned_of(w, visits[after]),
+    }
+}
+
+priv fn said_copy(list: Vec<Said>) -> Vec<Said> {
+    let out: Vec<Said> = []
+    for s in list {
+        out.push(Said { reader: s.reader.clone(), state: s.state.clone(), pictures: s.pictures.clone() })
+    }
+    out
+}
+
+/// The later columns of one visit: who set it, read once, and each reader.
+priv fn csv_side(mut out: std.bytes.Bytes, name: str, date: str, once: bool, said: Vec<Said>) {
+    out.push_byte(',')
+    csv(mut out, name)
+    out.push_byte(',')
+    csv(mut out, date)
+    out.push_byte(',')
+    csv(mut out, if once { "yes" } else { "" })
+    for k in 0..2u64 {
+        out.push_byte(',')
+        csv(mut out, if k < said.len() { said[k].reader } else { "" })
+        out.push_byte(',')
+        csv(mut out, if k < said.len() { said[k].state } else { "" })
+    }
+}
+
+priv fn csv_of(r: ReportFile) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("floor,bay,before_date,before,after_date,after,change,set_by,note,before_set_by,before_note,set_by_name,set_date,read_once,reader_1,reader_1_said,reader_2,reader_2_said,before_set_by_name,before_set_date,before_read_once,before_reader_1,before_reader_1_said,before_reader_2,before_reader_2_said\r\n")
+    let two = r.visits.len() == 2
+    let last = r.visits.len() - 1
+    for c in r.cells {
+        out.push_u64(c.floor)
+        out.push_byte(',')
+        out.push_u64(c.bay)
+        out.push_byte(',')
+        csv(mut out, if two { r.visits[0].date } else { "" })
+        out.push_byte(',')
+        csv(mut out, c.before)
+        out.push_byte(',')
+        csv(mut out, r.visits[last].date)
+        out.push_byte(',')
+        csv(mut out, c.after)
+        out.push_byte(',')
+        csv(mut out, if two { c.change } else { "" })
+        out.push_byte(',')
+        csv(mut out, c.after_by)
+        out.push_byte(',')
+        csv(mut out, c.note)
+        out.push_byte(',')
+        csv(mut out, c.before_by)
+        out.push_byte(',')
+        csv(mut out, c.before_note)
+        csv_side(mut out, c.set_name, c.set_date, c.read_once, c.readers)
+        csv_side(mut out, c.before_set_name, c.before_set_date, c.before_read_once, c.before_readers)
+        out.push_str("\r\n")
+    }
+    out.into_vec()
+}
+
+/// report.json, report.csv and report.html for the chosen visits, oldest first.
+pub fn put_report(mut out: Files, w: WallFile, visits: Vec<VisitResult>) fails { Problem } {
+    let record = record_of(w, visits)
+    out.put_text("report/report.json", std.json.format_pretty(std.json.encode(record)) ?? "")
+    out.put("report/report.csv", csv_of(record))
+    out.put("report/report.html", page(w, visits, record)?)
+}

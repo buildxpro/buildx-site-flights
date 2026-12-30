@@ -1,0 +1,248 @@
+namespace siteflights.vision
+
+/// Largest picture the engine will decode. Bigger inputs are refused, not resized.
+pub const MAX_PIXELS: u64 = 20_000_000
+pub const MAX_SIDE: u64 = 20_000
+/// Largest encoded file the engine will look at.
+pub const MAX_FILE_BYTES: u64 = 40_000_000
+/// Smallest side the vision code accepts.
+pub const MIN_SIDE: u64 = 64
+
+@derive(Eq, Show, Copy)
+pub enum VisionError {
+    TooLarge,
+    TooSmall,
+    BadImage,
+    BadQuad,
+    BadGrid,
+    /// The file says it is to be shown turned or mirrored (EXIF orientation).
+    Rotated,
+}
+
+pub struct Gray {
+    w: u64,
+    h: u64,
+    px: Vec<u8>,
+}
+
+/// Tightly packed RGBA8.
+pub struct Picture {
+    w: u64,
+    h: u64,
+    px: Vec<u8>,
+}
+
+/// Decodes untrusted JPEG, PNG or BMP bytes under the size caps.
+pub fn decode_picture(bytes: [u8]) -> Picture fails { VisionError } {
+    if bytes.len() > MAX_FILE_BYTES { fail .TooLarge }
+    if !documented(bytes) { fail .BadImage }
+    if orientation(bytes) > 1 { fail .Rotated }
+    let decoded = try { image.decode(bytes, image.Caps { max_pixels: MAX_PIXELS })? } catch {
+        image.Error.PixelLimit { .. } => fail .TooLarge,
+        _ => fail .BadImage,
+    }
+    let w = decoded.w.to_u64()
+    let h = decoded.h.to_u64()
+    if w < MIN_SIDE || h < MIN_SIDE { fail .TooSmall }
+    // Longer sides than this cannot be resized for the line-up.
+    if w > MAX_SIDE || h > MAX_SIDE { fail .TooLarge }
+    if w > MAX_PIXELS || h > MAX_PIXELS / w { fail .TooLarge }
+    if decoded.pixels.len() != w * h * 4 { fail .BadImage }
+    let image.Image { pixels, .. } = move decoded
+    Picture { w, h, px: move pixels }
+}
+
+/// JPEG, PNG or BMP by their first bytes.
+priv fn documented(bytes: [u8]) -> bool {
+    let n = bytes.len()
+    (n > 3 && bytes[0] == 0xffu8 && bytes[1] == 0xd8u8 && bytes[2] == 0xffu8)
+        || (n > 8 && bytes[0] == 0x89u8 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G')
+        || (n > 2 && bytes[0] == 'B' && bytes[1] == 'M')
+}
+
+/// Far more entries than a camera writes.
+priv const MAX_TIFF_ENTRIES: u64 = 512
+
+/// The EXIF orientation of a JPEG or PNG: 1 is upright, 0 is not said.
+pub fn orientation(bytes: [u8]) -> u64 {
+    let n = bytes.len()
+    if n > 4 && bytes[0] == 0xffu8 && bytes[1] == 0xd8u8 {
+        let at: u64 = 2
+        while at + 4 <= n && bytes[at] == 0xffu8 {
+            let marker = bytes[at + 1]
+            if marker == 0xffu8 {
+                at = at + 1
+                continue
+            }
+            // Markers that stand alone; after "start of scan" come the pixels.
+            if marker == 0x01u8 || (marker >= 0xd0u8 && marker <= 0xd8u8) {
+                at = at + 2
+                continue
+            }
+            if marker == 0xd9u8 || marker == 0xdau8 { break }
+            let len = number(bytes, at + 2, 2, false)
+            if len < 2 { break }
+            if marker == 0xe1u8 && len >= 8 && at + 10 <= n && bytes[at + 4] == 'E' && bytes[at + 5] == 'x'
+                && bytes[at + 6] == 'i' && bytes[at + 7] == 'f' && bytes[at + 8] == 0u8 && bytes[at + 9] == 0u8 {
+                // Only the first such block is read, so a file cannot ask for
+                // the same directory to be walked again and again.
+                return tiff_orientation(bytes, at + 10, std.num.min(at + 2 + len, n))
+            }
+            at = at + 2 + len
+        }
+    } else if n > 8 && bytes[0] == 0x89u8 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G' {
+        let at: u64 = 8
+        while at + 8 <= n {
+            let len = number(bytes, at, 4, false)
+            if bytes[at + 4] == 'e' && bytes[at + 5] == 'X' && bytes[at + 6] == 'I' && bytes[at + 7] == 'f' {
+                return tiff_orientation(bytes, at + 8, std.num.min(at + 8 + len, n))
+            }
+            at = at + 12 + len
+        }
+    }
+    0
+}
+
+/// `size` bytes at `at` as a number; 0 past the end.
+priv fn number(bytes: [u8], at: u64, size: u64, little: bool) -> u64 {
+    if at + size > bytes.len() { return 0 }
+    let out: u64 = 0
+    for i in 0..size {
+        let byte = bytes[at + if little { size - 1 - i } else { i }]
+        out = out * 256 + byte.to_u64()
+    }
+    out
+}
+
+/// The orientation entry of the first directory of the TIFF block at `base`.
+priv fn tiff_orientation(bytes: [u8], base: u64, end: u64) -> u64 {
+    if base + 8 > end { return 0 }
+    let little = bytes[base] == 'I' && bytes[base + 1] == 'I'
+    if !little && !(bytes[base] == 'M' && bytes[base + 1] == 'M') { return 0 }
+    if number(bytes, base + 2, 2, little) != 42 { return 0 }
+    let dir = base + number(bytes, base + 4, 4, little)
+    let count = number(bytes, dir, 2, little)
+    for i in 0..std.num.min(count, MAX_TIFF_ENTRIES) {
+        let entry = dir + 2 + i * 12
+        if entry + 12 > end { break }
+        if number(bytes, entry, 2, little) == 0x0112 { return number(bytes, entry + 8, 2, little) }
+    }
+    0
+}
+
+pub fn encode_jpeg(p: Picture, quality: u32) -> Vec<u8> fails { VisionError } {
+    let img = image.Image { w: p.w.to_u32(), h: p.h.to_u32(), pixels: p.px.clone() }
+    try { image.jpeg_encode(img, quality)? } catch {
+        _ => fail .BadImage,
+    }
+}
+
+pub fn Picture.blank(w: u64, h: u64) -> Picture requires w <= 20_000 && h <= 20_000 {
+    let px: Vec<u8> = Vec.filled(w * h * 4, 255u8)
+    Picture { w, h, px }
+}
+
+pub fn Picture.set(mut p: Picture, x: u64, y: u64, r: u8, g: u8, b: u8) {
+    if x >= p.w || y >= p.h { return }
+    let at = (y * p.w + x) * 4
+    p.px[at] = r
+    p.px[at + 1] = g
+    p.px[at + 2] = b
+    p.px[at + 3] = 255u8
+}
+
+/// Copies `src` into `p` with its top left corner at (x, y), clipping.
+pub fn Picture.paste(mut p: Picture, src: Picture, x: u64, y: u64) {
+    for row in 0..src.h {
+        for col in 0..src.w {
+            let at = (row * src.w + col) * 4
+            p.set(x + col, y + row, src.px[at], src.px[at + 1], src.px[at + 2])
+        }
+    }
+}
+
+pub fn Picture.to_gray(p: Picture) -> Gray {
+    let n = p.w * p.h
+    let out: Vec<u8> = Vec.filled(n, 0u8)
+    for i in 0..n {
+        let r = p.px[i * 4].to_u64()
+        let g = p.px[i * 4 + 1].to_u64()
+        let b = p.px[i * 4 + 2].to_u64()
+        out[i] = ((r * 77 + g * 150 + b * 29) >> 8).to_u8()
+    }
+    Gray { w: p.w, h: p.h, px: move out }
+}
+
+pub fn Gray.filled(w: u64, h: u64, value: u8) -> Gray requires w <= 20_000 && h <= 20_000 {
+    let px: Vec<u8> = Vec.filled(w * h, value)
+    Gray { w, h, px }
+}
+
+@inline
+pub fn Gray.at(g: Gray, x: u64, y: u64) -> u8 { g.px[y * g.w + x] }
+
+/// Bilinear sample. The caller keeps (x, y) inside [0, w-1] x [0, h-1].
+pub fn Gray.sample(g: Gray, x: f64, y: f64) -> f64 {
+    let x0 = std.num.min(x.to_u64(), g.w - 2)
+    let y0 = std.num.min(y.to_u64(), g.h - 2)
+    let fx = x - x0.to_f64()
+    let fy = y - y0.to_f64()
+    let at = y0 * g.w + x0
+    let a = g.px[at].to_f64()
+    let b = g.px[at + 1].to_f64()
+    let c = g.px[at + g.w].to_f64()
+    let d = g.px[at + g.w + 1].to_f64()
+    (a * (1.0 - fx) + b * fx) * (1.0 - fy) + (c * (1.0 - fx) + d * fx) * fy
+}
+
+/// Bilinear resize, used to build the pyramid.
+pub fn Gray.resized(g: Gray, w: u64, h: u64) -> Gray requires w >= 2 && h >= 2 && w <= 20_000 && h <= 20_000 {
+    let out = Gray.filled(w, h, 0u8)
+    let sx = g.w.to_f64() / w.to_f64()
+    let sy = g.h.to_f64() / h.to_f64()
+    let max_x = (g.w - 1).to_f64()
+    let max_y = (g.h - 1).to_f64()
+    for y in 0..h {
+        let fy = std.f64.max(0.0, std.f64.min(max_y, (y.to_f64() + 0.5) * sy - 0.5))
+        for x in 0..w {
+            let fx = std.f64.max(0.0, std.f64.min(max_x, (x.to_f64() + 0.5) * sx - 0.5))
+            out.px[y * w + x] = (g.sample(fx, fy) + 0.5).to_u8()
+        }
+    }
+    out
+}
+
+/// Separable 1-4-6-4-1 blur.
+pub fn Gray.smoothed(g: Gray) -> Gray {
+    let w = g.w
+    let h = g.h
+    let tmp: Vec<u16> = Vec.filled(w * h, 0u16)
+    for y in 0..h {
+        for x in 0..w {
+            let row = y * w
+            let a = g.px[row + clamp_back(x, 2)].to_u16()
+            let b = g.px[row + clamp_back(x, 1)].to_u16()
+            let c = g.px[row + x].to_u16()
+            let d = g.px[row + std.num.min(x + 1, w - 1)].to_u16()
+            let e = g.px[row + std.num.min(x + 2, w - 1)].to_u16()
+            tmp[row + x] = a + b * 4u16 + c * 6u16 + d * 4u16 + e
+        }
+    }
+    let out = Gray.filled(w, h, 0u8)
+    for y in 0..h {
+        for x in 0..w {
+            let a = tmp[clamp_back(y, 2) * w + x].to_u32()
+            let b = tmp[clamp_back(y, 1) * w + x].to_u32()
+            let c = tmp[y * w + x].to_u32()
+            let d = tmp[std.num.min(y + 1, h - 1) * w + x].to_u32()
+            let e = tmp[std.num.min(y + 2, h - 1) * w + x].to_u32()
+            out.px[y * w + x] = ((a + b * 4u32 + c * 6u32 + d * 4u32 + e + 128u32) >> 8u32).to_u8()
+        }
+    }
+    out
+}
+
+@inline
+priv fn clamp_back(x: u64, by: u64) -> u64 {
+    if x >= by { x - by } else { 0 }
+}

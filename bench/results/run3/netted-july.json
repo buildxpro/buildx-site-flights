@@ -1,0 +1,55 @@
+{
+ "version": 1,
+ "request": "098eb0f672eb4ae3",
+ "reader": "mimo-v2.6-flash",
+ "readings": [
+  {
+   "id": "r0c0-0",
+   "state": "clad"
+  },
+  {
+   "id": "r0c1-0",
+   "state": "covered"
+  },
+  {
+   "id": "r0c2-0",
+   "state": "clad"
+  },
+  {
+   "id": "r1c0-0",
+   "state": "window_in"
+  },
+  {
+   "id": "r1c1-0",
+   "state": "cant_see"
+  },
+  {
+   "id": "r1c2-0",
+   "state": "cant_see"
+  },
+  {
+   "id": "r2c0-0",
+   "state": "window_in"
+  },
+  {
+   "id": "r2c1-0",
+   "state": "cant_see"
+  },
+  {
+   "id": "r2c2-0",
+   "state": "cant_see"
+  },
+  {
+   "id": "r3c0-0",
+   "state": "window_in"
+  },
+  {
+   "id": "r3c1-0",
+   "state": "clad"
+  },
+  {
+   "id": "r3c2-0",
+   "state": "cant_see"
+  }
+ ]
+}

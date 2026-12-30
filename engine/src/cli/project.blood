@@ -1,0 +1,235 @@
+namespace siteflights.cli
+
+// The command line's only jobs: read the files an operation needs from a folder
+// into memory, and write what the engine hands back.
+
+priv fn read_into(mut files: siteflights.job.Files, path: str, name: str, cap: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if files.has(name) || !std.sys.Fs.exists(path)? { return }
+    let bytes = std.sys.Fs.read_regular_bounded(path, cap)?
+    files.put(name, std.bytes.Bytes.into_vec(move bytes))
+}
+
+/// The real place of `name` under `root`. A project may come from someone else:
+/// its links may lead anywhere inside it and nowhere outside.
+priv fn within(root: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, siteflights.job.Problem } {
+    let top = std.sys.Fs.resolve(root)?
+    let at = std.sys.Fs.resolve("$top/$name")?
+    // A link left unresolved would still be followed by the read or write.
+    let link = try {
+        let _ = std.sys.Fs.read_link(at)?
+        true
+    } catch {
+        std.sys.IoError => false,
+    }
+    if link || !at.starts_with("$top/") {
+        fail siteflights.job.Problem { text: "$root/$name leads outside the project folder" }
+    }
+    at
+}
+
+priv fn read_json(mut files: siteflights.job.Files, root: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError, siteflights.job.Problem } {
+    read_into(mut files, within(root, name)?, name, siteflights.job.MAX_JSON_BYTES)?
+}
+
+priv fn read_picture(mut files: siteflights.job.Files, root: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError, siteflights.job.Problem } {
+    read_into(mut files, within(root, name)?, name, siteflights.vision.MAX_FILE_BYTES)?
+}
+
+priv fn write_all(root: str, out: siteflights.job.Files) needs { std.sys.Fs } fails { std.sys.IoError, siteflights.job.Problem } {
+    // Every name is checked before anything is made or written.
+    for name in out.names() {
+        let _ = within(root, name)?
+    }
+    for name in out.names() {
+        let parts = name.split("/")
+        let at = root.clone()
+        for i in 0..parts.len() - 1 {
+            at.push("/")
+            at.push(parts[i])
+        }
+        std.sys.Fs.make_dir_all(at)?
+        let data = out.take(name)?
+        std.sys.Fs.write_atomic(within(root, name)?, data)?
+    }
+}
+
+/// Removes crop and context pictures an earlier request made that this one did
+/// not: after the grid shrinks they are of cells that are gone.
+priv fn clear_old(root: str, visit: str, out: siteflights.job.Files) needs { std.sys.Fs } fails { std.sys.IoError, siteflights.job.Problem } {
+    for folder in ["crops", "context"] {
+        let name = "visits/$visit/request/$folder"
+        let at = within(root, name)?
+        for entry in std.sys.Fs.list(at)? {
+            if entry.kind != .Dir && request_picture(entry.name) && !out.has("$name/${entry.name}") {
+                std.sys.Fs.remove("$at/${entry.name}")?
+            }
+        }
+    }
+}
+
+/// rROWcCOL-N.jpg, the only names `request` gives its pictures.
+priv fn request_picture(name: str) -> bool {
+    if !name.starts_with("r") || !name.ends_with(".jpg") { return false }
+    let middle: str = name[1..name.len() - 4].clone()
+    let row = middle.split("c")
+    if row.len() != 2 { return false }
+    let col = row[1].split("-")
+    col.len() == 2 && digits(row[0]) && digits(col[0]) && digits(col[1])
+}
+
+priv fn digits(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return false }
+    }
+    text.len() > 0
+}
+
+/// wall.json, one visit and the reference frame, plus that visit's frames.
+priv fn gather(mut files: siteflights.job.Files, root: str, visit: str) needs { std.sys.Fs } fails { std.sys.IoError, siteflights.job.Problem } {
+    read_json(mut files, root, "wall.json")?
+    let w = siteflights.job.load_wall(files)?
+    if !siteflights.job.safe_name(visit) { fail siteflights.job.Problem { text: "a visit is a plain folder name under visits/" } }
+    read_json(mut files, root, "visits/$visit/visit.json")?
+    let v = siteflights.job.load_visit(files, visit)?
+    for f in v.frames {
+        read_picture(mut files, root, "visits/$visit/${f.file}")?
+    }
+    read_picture(mut files, root, "visits/${w.reference.visit}/${w.reference.frame}")?
+}
+
+priv fn engine(op: str, mut files: siteflights.job.Files, p: siteflights.job.Params) -> siteflights.job.Files fails { siteflights.job.Problem } {
+    files.put_text("params.json", std.json.encode(p))
+    siteflights.job.run(op, files)?
+}
+
+priv fn pick(from: str, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, siteflights.job.Problem } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(from)? {
+        if siteflights.job.picture_name(entry.name) { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    if names.len() == 0 { fail siteflights.job.Problem { text: "no .jpg, .png or .bmp files with plain names in $from" } }
+    // One picture at a time: a long flight does not fit in memory at once.
+    let measured: Vec<siteflights.vision.Quality> = []
+    for name in names {
+        let files = siteflights.job.Files.new()
+        read_picture(mut files, from, name)?
+        measured.push(siteflights.vision.measure(siteflights.job.decode(files, name)?.to_gray()))
+    }
+    let verdicts = siteflights.vision.pick_frames(measured, siteflights.vision.PickOptions {})
+    std.sys.Fs.make_dir_all(to)?
+    let kept: u64 = 0
+    for i in 0..names.len() {
+        say("${verdicts[i]} sharpness=${measured[i].sharpness.to_u64()} mean=${measured[i].mean.to_u64()} ${names[i]}")?
+        if verdicts[i] == .Keep {
+            let _ = std.sys.Fs.copy_file(within(from, names[i])?, within(to, names[i])?)?
+            kept = kept + 1
+        }
+    }
+    say("kept $kept of ${names.len()} in $to")?
+}
+
+priv fn look(root: str, visit: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, siteflights.job.Problem } {
+    let files = siteflights.job.Files.new()
+    gather(mut files, root, visit)?
+    let out = engine("look", mut files, siteflights.job.Params { visit: visit.clone() })?
+    write_all(root, out)?
+    let shown = std.text.from_utf8(out.take("visits/$visit/look/look.json")?) ?? ""
+    say(shown)?
+    say("check the pictures in $root/visits/$visit/look/")?
+    if shown.contains("\"automatic line-up\"") { say("an automatic line-up counts only after: siteflights confirm $root $visit")? }
+}
+
+priv fn confirm(root: str, visit: str, move frames: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, siteflights.job.Problem } {
+    let files = siteflights.job.Files.new()
+    gather(mut files, root, visit)?
+    read_json(mut files, root, "visits/$visit/look/look.json")?
+    let out = engine("confirm", mut files, siteflights.job.Params { visit: visit.clone(), frames: move frames })?
+    write_all(root, out)?
+    say("confirmed in $root/visits/$visit/visit.json")?
+}
+
+priv fn request(root: str, visit: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, siteflights.job.Problem } {
+    let files = siteflights.job.Files.new()
+    gather(mut files, root, visit)?
+    let out = engine("request", mut files, siteflights.job.Params { visit: visit.clone() })?
+    write_all(root, out)?
+    clear_old(root, visit, out)?
+    say("wrote $root/visits/$visit/request/request.json and answers.template.json")?
+    say("read the crops with reader/read.py, or fill in the template by hand and save it as $root/visits/$visit/answers.json")?
+}
+
+@derive(std.Json)
+struct Shown { grid: str = "" }
+
+/// The grid of what the person last saw: the report, else the visit's request.
+priv fn shown_grid(root: str, visit: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, siteflights.job.Problem } {
+    for name in ["report/report.json", "visits/$visit/request/request.json"] {
+        let files = siteflights.job.Files.new()
+        read_into(mut files, within(root, name)?, name, 16_000_000)?
+        if !files.has(name) { continue }
+        let bytes = files.take(name)?
+        let shown = try { std.json.decode_bytes<Shown>(bytes)? } catch {
+            _ => fail siteflights.job.Problem { text: "$root/$name is not valid: run report again" },
+        }
+        if shown.grid != "" { return shown.grid.clone() }
+    }
+    fail siteflights.job.Problem { text: "run report (or request) first: a correction has to say which grid its floor and bay numbers are from" }
+}
+
+priv fn correct(root: str, visit: str, floor: str, bay: str, state: str, who: str, note: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, siteflights.job.Problem } {
+    let files = siteflights.job.Files.new()
+    read_json(mut files, root, "wall.json")?
+    let _w = siteflights.job.load_wall(files)?
+    if !siteflights.job.safe_name(visit) { fail siteflights.job.Problem { text: "a visit is a plain folder name under visits/" } }
+    read_json(mut files, root, "visits/$visit/visit.json")?
+    // Held from reading the file to writing it, so two people correcting at once
+    // do not lose one of the corrections.
+    let held = std.sys.Fs.lock_path_within(within(root, "visits/$visit/.corrections.lock")?, std.time.seconds(10))?
+    defer std.sys.Fs.Lock.release(move held)
+    read_json(mut files, root, "visits/$visit/corrections.json")?
+    let now = std.time.local(std.sys.Clock.wall())?
+    let day = std.time.format_civil(now, "%Y-%m-%d")
+    let f = std.num.parse_u64(floor) ?? 0
+    let b = std.num.parse_u64(bay) ?? 0
+    let grid = shown_grid(root, visit)?
+    let out = engine("correct", mut files, siteflights.job.Params { visit: visit.clone(), floor: f, bay: b, state: state.clone(), by: who.clone(), date: move day, note: note.clone(), grid: move grid })?
+    write_all(root, out)?
+    say("floor $f, bay $b of $visit is now $state, set by $who; run report again")?
+}
+
+priv fn report(root: str, from: str, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, siteflights.job.Problem } {
+    let files = siteflights.job.Files.new()
+    read_json(mut files, root, "wall.json")?
+    let w = siteflights.job.load_wall(files)?
+    for entry in std.sys.Fs.list(within(root, "visits")?)? {
+        // A stray file in visits/ is not a visit.
+        if entry.kind != .File && siteflights.job.safe_name(entry.name) { read_json(mut files, root, "visits/${entry.name}/visit.json")? }
+    }
+    let (before, after) = siteflights.job.choose(files, from, to)?
+    for id in [before.clone(), after.clone()] {
+        if id == "" { continue }
+        let v = siteflights.job.load_visit(files, id)?
+        for frame in v.frames {
+            read_picture(mut files, root, "visits/$id/${frame.file}")?
+        }
+        read_json(mut files, root, "visits/$id/answers.json")?
+        read_json(mut files, root, "visits/$id/corrections.json")?
+    }
+    read_picture(mut files, root, "visits/${w.reference.visit}/${w.reference.frame}")?
+    let out = engine("report", mut files, siteflights.job.Params { from: before.clone(), to: after.clone() })?
+    write_all(root, out)?
+    say("wrote $root/report/report.html, report.json and report.csv")?
+}
+
+priv fn cells(root: str, visit: str, to: str, answers: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, siteflights.job.Problem } {
+    let files = siteflights.job.Files.new()
+    gather(mut files, root, visit)?
+    if answers != "" {
+        read_into(mut files, answers, "answers.json", siteflights.job.MAX_JSON_BYTES)?
+    }
+    let given: str = if answers == "" { "" } else { "answers.json" }
+    let out = engine("cells", mut files, siteflights.job.Params { visit: visit.clone(), answers: move given })?
+    std.sys.Fs.write(to, out.take("cells.json")?)?
+    say("wrote $to")?
+}

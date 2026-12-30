@@ -1,0 +1,874 @@
+namespace siteflights.job
+
+priv const WALL: str = "[90,70,550,70,550,410,90,410]"
+
+priv fn scene(seed: u64) -> Vec<u8> {
+    let r = siteflights.vision.Rng.new(seed)
+    let p = siteflights.vision.Picture.blank(640, 480)
+    for _ in 0..500u64 {
+        let x = r.below(630)
+        let y = r.below(470)
+        let w = 5 + r.below(30)
+        let h = 5 + r.below(30)
+        let v = r.below(256).to_u8()
+        for j in y..y + h {
+            for i in x..x + w {
+                p.set(i, j, v, v, v)
+            }
+        }
+    }
+    siteflights.vision.encode_jpeg(p, 90u32) ?? []
+}
+
+priv fn wall_text(name: str, extra: str) -> str {
+    "{\"name\":\"$name\",\"floors\":2,\"bays\":3,\"flat_width\":240,\"flat_height\":160,\"credit\":\"Footage: a pilot\",${extra}\"reference\":{\"visit\":\"may\",\"frame\":\"a.jpg\",\"wall\":$WALL}}"
+}
+
+priv fn visit_text(date: str, frames: str) -> str {
+    "{\"date\":\"$date\",\"frames\":[$frames]}"
+}
+
+priv fn tapped(file: str) -> str { "{\"file\":\"$file\",\"points\":$WALL}" }
+
+priv fn project(name: str) -> Files {
+    let f = Files.new()
+    f.put_text("wall.json", wall_text(name, ""))
+    f.put_text("visits/may/visit.json", visit_text("2026-05-01", "{\"file\":\"a.jpg\"}"))
+    f.put("visits/may/a.jpg", scene(1))
+    f.put_text("visits/june/visit.json", visit_text("2026-06-01", tapped("b.jpg")))
+    f.put("visits/june/b.jpg", scene(2))
+    f
+}
+
+priv fn with_params(mut f: Files, text: str) { f.put_text("params.json", text) }
+
+/// Answers for a visit: every cell `state`, except those listed.
+priv fn answer(mut f: Files, visit: str, state: str, except: Vec<(str, str)>) fails { Problem } {
+    with_params(mut f, "{\"visit\":\"$visit\"}")
+    let out = run("request", f)?
+    let bytes = out.take("visits/$visit/request/request.json")?
+    let request = try { std.json.decode_bytes<Request>(bytes)? } catch { _ => fail Problem { text: "bad request" } }
+    let readings: Vec<Reading> = []
+    for c in request.cells {
+        let value = state.clone()
+        for e in except {
+            if e.0 == c.id { value = e.1.clone() }
+        }
+        readings.push(Reading { id: c.id.clone(), state: move value })
+    }
+    f.put_text("visits/$visit/answers.json", std.json.encode(Answers { version: 1, request: request.request.clone(), reader: "test", readings: .Some(move readings) }))
+}
+
+priv fn report_of(mut f: Files) -> Files fails { Problem } {
+    with_params(mut f, "{}")
+    run("report", f)?
+}
+
+priv fn text_of(f: Files, name: str) -> str fails { Problem } {
+    std.text.from_utf8(f.take(name)?) ?? ""
+}
+
+priv fn record(out: Files) -> ReportFile fails { Problem } {
+    let bytes = out.take("report/report.json")?
+    try { std.json.decode_bytes<ReportFile>(bytes)? } catch { _ => fail Problem { text: "bad report" } }
+}
+
+priv fn refusal(op: str, f: Files) -> str {
+    try {
+        let _ = run(op, f)?
+        ""
+    } catch {
+        Problem { text } => text.clone(),
+    }
+}
+
+test "two visits end to end, with the same bytes every time" {
+    let f = project("North face")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "window_in", [])?
+    let a = report_of(mut f)?
+    let b = report_of(mut f)?
+    assert a.pack() == b.pack()
+    let r = record(a)?
+    assert r.cells.len() == 6
+    assert r.visits[0].wall.open == 6 && r.visits[0].wall.seen == 6
+    assert r.visits[1].wall.window_in == 6
+    for c in r.cells {
+        assert c.change == "changed"
+    }
+    let page = text_of(a, "report/report.html")?
+    assert page.contains("Footage: a pilot")
+    assert page.contains("prefers-color-scheme")
+    assert !page.contains("<script")
+    assert !page.contains("http://") && !page.contains("https://")
+    assert page.contains("href=\"#g1-0-1-n\"") && page.contains("id=\"g1-0-1-n\"")
+}
+
+test "a step backwards is flagged for a person" {
+    let f = project("Wall")
+    answer(mut f, "may", "window_in", [])?
+    answer(mut f, "june", "window_in", [("r0c1-0", "open")])?
+    let out = report_of(mut f)?
+    let r = record(out)?
+    assert r.cells[1].change == "back"
+    assert r.cells[0].change == "same"
+    assert text_of(out, "report/report.html")?.contains("A person should check them")
+}
+
+test "a correction wins, is recorded and survives a re-run" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [])?
+    f.put_text("visits/june/corrections.json", corrections_text(f)?)
+    for _ in 0..2u64 {
+        answer(mut f, "june", "open", [])?
+        let out = report_of(mut f)?
+        let r = record(out)?
+        assert r.cells[0].after == "clad" && r.cells[0].after_reading == "open" && r.cells[0].after_by == "person"
+        assert r.cells[1].after == "open"
+        assert text_of(out, "report/report.html")?.contains("Set by a person (reading: Open). seen on site")
+    }
+    with_params(mut f, "{\"visit\":\"june\",\"answers\":\"visits/june/answers.json\"}")
+    let plain = text_of(run("cells", f)?, "cells.json")?
+    assert !plain.contains("person")
+}
+
+test "answers that do not fit are refused" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [])?
+    let good = text_of(f, "visits/june/answers.json")?
+    let cases: Vec<(str, str)> = [
+        ("\"open\"", "\"finished\""),
+        ("r0c0-0", "r9c9-0"),
+        ("r0c1-0", "r0c0-0"),
+        ("\"request\":\"", "\"request\":\"0"),
+        ("\"readings\"", "\"nothing\""),
+    ]
+    for c in cases {
+        f.put_text("visits/june/answers.json", good.replace(c.0, c.1))
+        with_params(mut f, "{}")
+        assert refusal("report", f) != ""
+    }
+}
+
+test "two pictures that disagree are Check this, not an average" {
+    let f = project("Wall")
+    f.put("visits/june/c.jpg", scene(3))
+    f.put_text("visits/june/visit.json", visit_text("2026-06-01", "${tapped("b.jpg")},${tapped("c.jpg")}"))
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [("r0c0-1", "clad"), ("r0c1-0", ""), ("r0c2-0", ""), ("r0c2-1", "")])?
+    let r = record(report_of(mut f)?)?
+    assert r.cells[0].after == "check"
+    // Only one of its two pictures was read.
+    assert r.cells[1].after == "check"
+    assert r.cells[2].after == "check"
+    assert r.cells[3].after == "open"
+    assert r.visits[1].wall.check == 3 && r.visits[1].wall.seen == 3
+}
+
+test "a cell outside the picture is Can't see without asking" {
+    let f = project("Wall")
+    // The points say the wall runs off the right of the frame.
+    f.put_text("visits/june/visit.json", visit_text("2026-06-01", "{\"file\":\"b.jpg\",\"points\":[400,70,860,70,860,410,400,410]}"))
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [])?
+    let r = record(report_of(mut f)?)?
+    assert r.cells[2].after == "cant_see" && r.cells[2].after_by == "outside picture"
+    assert r.cells[0].after == "open"
+    assert r.cells[2].change == "unknown"
+}
+
+test "a frame that cannot be lined up asks for the four points" {
+    let f = project("Wall")
+    f.put_text("visits/june/visit.json", visit_text("2026-06-01", "{\"file\":\"b.jpg\"}"))
+    with_params(mut f, "{\"visit\":\"june\"}")
+    let why = refusal("request", f)
+    assert why.contains("same four fixed things")
+}
+
+test "a second frame of one visit lines up from the tapped one" {
+    let f = project("Wall")
+    f.put("visits/june/c.jpg", scene(2))
+    f.put_text("visits/june/visit.json", visit_text("2026-06-01", "${tapped("b.jpg")},{\"file\":\"c.jpg\"}"))
+    with_params(mut f, "{\"visit\":\"june\"}")
+    assert text_of(run("look", f)?, "visits/june/look/look.json")?.contains("automatic line-up")
+}
+
+test "names that leave the folder are refused" {
+    for bad in ["../secret.jpg", "/etc/passwd", "a/b.jpg", ".hidden.jpg", "a.jpg\u{0}x", "a.sh", ""] {
+        assert !picture_name(bad)
+        let f = project("Wall")
+        f.put_text("visits/june/visit.json", visit_text("2026-06-01", "{\"file\":\"$bad\"}"))
+        with_params(mut f, "{\"visit\":\"june\"}")
+        assert refusal("request", f) != ""
+    }
+    let f = project("Wall")
+    with_params(mut f, "{\"visit\":\"..\"}")
+    assert refusal("request", f) != ""
+    f.put_text("wall.json", wall_text("Wall", "").replace("\"visit\":\"may\"", "\"visit\":\"../may\""))
+    with_params(mut f, "{\"visit\":\"june\"}")
+    assert refusal("request", f) != ""
+}
+
+test "huge or broken sizes are refused" {
+    let good = wall_text("Wall", "")
+    let cases: Vec<(str, str)> = [
+        ("\"floors\":2", "\"floors\":1000000000"),
+        ("\"floors\":2", "\"floors\":100"),
+        ("\"flat_width\":240", "\"flat_width\":4000000000"),
+        ("\"flat_height\":160", "\"flat_height\":0"),
+        (WALL, "[1e300,0,1,0,1,1,0,1]"),
+        (WALL, "[90,70,550,410,550,70,90,410]"),
+        (WALL, "[1,2,3]"),
+    ]
+    for c in cases {
+        let f = project("Wall")
+        f.put_text("wall.json", good.replace(c.0, c.1))
+        with_params(mut f, "{\"visit\":\"june\"}")
+        assert refusal("request", f) != ""
+    }
+    let f = project("Wall")
+    let long = std.bytes.Bytes.new()
+    for _ in 0..MAX_JSON_BYTES + 1 {
+        long.push_byte(' ')
+    }
+    f.put("wall.json", long.into_vec())
+    with_params(mut f, "{\"visit\":\"june\"}")
+    assert refusal("request", f).contains("1 MB")
+}
+
+test "junk input buffers answer with an error, not a trap" (seed: u64) {
+    let r = siteflights.vision.Rng.new(seed)
+    let good = project("Wall").pack()
+    for n in 0..200u64 {
+        let bytes = good[0..r.below(200) + 1].to_vec()
+        if n % 2 == 1 {
+            let at = r.below(bytes.len())
+            bytes[at] = r.below(256).to_u8()
+        }
+        let out = Files.unpack(run_packed(bytes))?
+        assert out.has("error")
+    }
+    let lies: Vec<u8> = []
+    for c in std.bytes.of_str("WD01") {
+        lies.push(c)
+    }
+    for _ in 0..12u64 {
+        lies.push(255u8)
+    }
+    assert Files.unpack(run_packed(lies))?.has("error")
+}
+
+test "names and notes cannot inject into the page or the spreadsheet" {
+    let f = project("</title><script>alert(1)</script>\\\"'&")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [])?
+    f.put_text("visits/june/corrections.json", "{\"wall\":\"${grid_mark(load_wall(f)?)}\",\"corrections\":[{\"floor\":1,\"bay\":1,\"state\":\"clad\",\"note\":\"=HYPERLINK(1)<img src=x>\"}]}")
+    let out = report_of(mut f)?
+    let page = text_of(out, "report/report.html")?
+    assert !page.contains("<script") && !page.contains("<img src=x")
+    assert page.contains("&lt;script&gt;")
+    assert text_of(out, "report/report.csv")?.contains("\"'=HYPERLINK(1)<img src=x>\"")
+}
+
+test "planned dates count days only when the user gave one" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [])?
+    let without = report_of(mut f)?
+    assert record(without)?.planned.len() == 0
+    assert !text_of(without, "report/report.html")?.contains("days after")
+    f.put_text("wall.json", wall_text("Wall", "\"planned\":[{\"floor\":1,\"state\":\"window_in\",\"date\":\"2026-05-22\"}],"))
+    let out = report_of(mut f)?
+    let p = record(out)?.planned
+    assert p[0].reached == 0 && p[0].seen == 3 && p[0].days_after == 10
+}
+
+test "dates are real days" {
+    assert day_number("1970-01-01") is .Some(0)
+    assert day_number("2024-03-01") is .Some(19783)
+    assert day_number("2026-02-29") is .None
+    assert day_number("2026-13-01") is .None
+    assert day_number("26-01-01") is .None
+}
+
+test "base64 matches the standard" {
+    let out = std.bytes.Bytes.new()
+    base64(mut out, std.bytes.of_str("siteflights"))
+    base64(mut out, std.bytes.of_str("ab"))
+    assert out.to_str()? == "c2l0ZWZsaWdodHM=YWI="
+}
+
+test "the prompt is the frozen one, byte for byte" {
+    // Length and FNV-1a of bench/unseen/prompt.txt, computed outside the engine.
+    assert PROMPT.len() == 1078
+    assert hex(mix(HASH_START, std.bytes.of_str(PROMPT))) == "71f1da912d924715"
+}
+
+/// A BMP header that claims a picture far over the pixel limit, with no pixels.
+priv fn bomb() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("BM")
+    for v in [54u32, 0u32, 54u32, 40u32, 100_000u32, 100_000u32] {
+        b.push_u32_le(v)
+    }
+    b.push_byte(1u8)
+    b.push_byte(0u8)
+    b.push_byte(24u8)
+    b.push_byte(0u8)
+    for _ in 0..6u64 {
+        b.push_u32_le(0u32)
+    }
+    b.into_vec()
+}
+
+test "a picture claiming too many pixels is refused" {
+    let f = Files.new()
+    f.put_text("op", "flatten")
+    f.put("frame", bomb())
+    f.put_text("params.json", "{\"corners\":$WALL,\"width\":240,\"height\":160}")
+    let out = Files.unpack(run_packed(f.pack()))?
+    assert text_of(out, "error")?.contains("too large")
+}
+
+test "an archive claiming too many files is refused" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("WD01")
+    b.push_u32_le(MAX_ENTRIES.to_u32() + 1u32)
+    let out = Files.unpack(run_packed(b.into_vec()))?
+    assert out.has("error")
+}
+
+test "pick refuses names that leave the folder" {
+    for bad in ["in/../secret.jpg", "in//etc/passwd", "in/a/b.jpg", "in/.hidden.jpg"] {
+        let f = Files.new()
+        f.put(bad, scene(1))
+        assert refusal("pick", f) != ""
+    }
+    let f = Files.new()
+    f.put("in/a.jpg", scene(1))
+    assert run("pick", f)?.has("out/a.jpg")
+}
+
+test "an automatic placement is only a proposal until a person confirms it" {
+    let f = project("Wall")
+    f.put("visits/june/c.jpg", scene(2))
+    f.put_text("visits/june/visit.json", visit_text("2026-06-01", "${tapped("b.jpg")},{\"file\":\"c.jpg\"}"))
+    with_params(mut f, "{\"visit\":\"june\"}")
+    assert refusal("request", f).contains("confirm")
+    assert refusal("cells", f).contains("confirm")
+    assert refusal("confirm", f) != ""
+    let shown = run("look", f)?
+    f.put("visits/june/look/look.json", shown.take("visits/june/look/look.json")?)
+    // What was looked at must still be what is there.
+    f.put("visits/june/c.jpg", scene(3))
+    assert refusal("confirm", f) != ""
+    f.put("visits/june/c.jpg", scene(2))
+    let done = run("confirm", f)?
+    f.put("visits/june/visit.json", done.take("visits/june/visit.json")?)
+    assert run("request", f)?.has("visits/june/request/request.json")
+    assert text_of(run("look", f)?, "visits/june/look/look.json")?.contains("confirmed line-up")
+    f.put("visits/june/c.jpg", scene(3))
+    assert refusal("request", f).contains("look again")
+}
+
+/// June with two frames, so every cell has two pictures to read.
+priv fn two_pictures() -> Files {
+    let f = project("Wall")
+    f.put("visits/june/c.jpg", scene(3))
+    f.put_text("visits/june/visit.json", visit_text("2026-06-01", "${tapped("b.jpg")},${tapped("c.jpg")}"))
+    f
+}
+
+test "a cell with two pictures and one answer is Check this" {
+    let f = two_pictures()
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "clad", [("r0c1-1", "")])?
+    let r = record(report_of(mut f)?)?
+    assert r.cells[1].after == "check"
+    assert r.cells[0].after == "clad"
+}
+
+test "the report shows both pictures and what each read said" {
+    let f = two_pictures()
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "clad", [("r0c0-1", "covered"), ("r0c1-1", "")])?
+    let page = text_of(report_of(mut f)?, "report/report.html")?
+    assert page.contains(".c1-0-0{") && page.contains(".c1-0-1{")
+    assert page.contains("Picture 1: Clad") && page.contains("Picture 2: Insulated")
+    assert page.contains("Picture 2: not read")
+}
+
+test "visits named in the wrong order are still compared by date" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "window_in", [])?
+    with_params(mut f, "{\"from\":\"june\",\"to\":\"may\"}")
+    let r = record(run("report", f)?)?
+    assert r.visits[0].date == "2026-05-01" && r.visits[1].date == "2026-06-01"
+    for c in r.cells {
+        assert c.change == "changed"
+    }
+}
+
+/// Floor 2 bay 1 marked clad, for the wall as it is now.
+priv fn corrections_text(f: Files) -> str fails { Problem } {
+    "{\"wall\":\"${grid_mark(load_wall(f)?)}\",\"corrections\":[{\"floor\":2,\"bay\":1,\"state\":\"clad\",\"note\":\"seen on site\"}]}"
+}
+
+test "corrections made for another wall grid are refused, not moved" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [])?
+    f.put_text("visits/june/corrections.json", corrections_text(f)?)
+    with_params(mut f, "{}")
+    assert refusal("report", f) == ""
+    // Same floor and bay numbers, different cells.
+    f.put_text("wall.json", wall_text("Wall", "\"cols\":[0,0.3,0.65,1],\"rows\":[0,0.5,1],"))
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [])?
+    with_params(mut f, "{}")
+    assert refusal("report", f).contains("different wall")
+    f.put_text("visits/june/corrections.json", "{\"corrections\":[{\"floor\":2,\"bay\":1,\"state\":\"clad\"}]}")
+    assert refusal("report", f).contains("\"wall\"")
+    // A file with nothing in it moves nothing.
+    f.put_text("visits/june/corrections.json", "{\"corrections\":[]}")
+    assert refusal("report", f) == ""
+}
+
+/// A wall file of 15 floors with `n` planned entries, all different.
+priv fn tall(n: u64, again: str) -> Files {
+    let list = ""
+    let states = ["open", "window_in", "covered", "clad"]
+    for i in 0..n {
+        if i > 0 { list.push(",") }
+        list.push("{\"floor\":${i / 4},\"state\":\"${states[i % 4]}\",\"date\":\"2026-05-22\"}")
+    }
+    list.push(again)
+    let f = project("Wall")
+    let text = wall_text("Wall", "\"planned\":[$list],")
+    f.put_text("wall.json", text.replace("\"floors\":2", "\"floors\":15").replace("\"flat_height\":160", "\"flat_height\":400"))
+    f
+}
+
+test "planned dates are limited and each floor and state is named once" {
+    let _ok = load_wall(tall(50, ""))?
+    let twice = ",{\"floor\":0,\"state\":\"open\",\"date\":\"2026-07-01\"}"
+    for n in [51u64, 2u64] {
+        let f = tall(n, if n == 2 { twice } else { "" })
+        with_params(mut f, "{\"visit\":\"june\"}")
+        assert refusal("request", f).contains("planned")
+    }
+}
+
+test "planned lines open photo lists that are already on the page" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "window_in", [])?
+    f.put_text("wall.json", wall_text("Wall", "\"planned\":[{\"floor\":1,\"state\":\"window_in\",\"date\":\"2026-05-22\"}],"))
+    let page = text_of(report_of(mut f)?, "report/report.html")?
+    assert !page.contains("id=\"p0-seen\"") && page.contains("href=\"#g1-1-0-seen\"")
+    assert page.contains("id=\"p-1-1\"") && page.contains("href=\"#p-1-1\"")
+}
+
+test "a page too large to open is refused with a reason" {
+    assert page_fits(MAX_PAGE_BYTES) == ""
+    assert page_fits(MAX_PAGE_BYTES + 1).contains("too large")
+}
+
+test "cells that all need a check are not called Can't see" {
+    let f = project("Wall")
+    f.put_text("wall.json", wall_text("Wall", "\"planned\":[{\"floor\":1,\"state\":\"window_in\",\"date\":\"2026-05-22\"}],"))
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "", [])?
+    let page = text_of(report_of(mut f)?, "report/report.html")?
+    assert !page.contains("Can't see any cell there")
+    assert page.contains("Every cell there is marked Check this on this visit.")
+    answer(mut f, "june", "cant_see", [])?
+    assert text_of(report_of(mut f)?, "report/report.html")?.contains("Can't see any cell there")
+    answer(mut f, "june", "cant_see", [("r1c0-0", "")])?
+    assert text_of(report_of(mut f)?, "report/report.html")?.contains("each is Can't see or Check this")
+}
+
+test "the earlier visit's correction is in the record and the spreadsheet" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [])?
+    f.put_text("visits/may/corrections.json", corrections_text(f)?)
+    let out = report_of(mut f)?
+    let r = record(out)?
+    assert r.cells[0].before_by == "person" && r.cells[0].before_note == "seen on site"
+    let sheet = text_of(out, "report/report.csv")?
+    assert sheet.contains("change,set_by,note,before_set_by,before_note,set_by_name,")
+    assert sheet.contains("\"reader\",\"\",\"person\",\"seen on site\",\"\",\"\",\"yes\",\"test\"")
+}
+
+priv fn request_for(mut f: Files, visit: str) -> Request fails { Problem } {
+    with_params(mut f, "{\"visit\":\"$visit\"}")
+    let out = run("request", f)?
+    let bytes = out.take("visits/$visit/request/request.json")?
+    try { std.json.decode_bytes<Request>(bytes)? } catch { _ => fail Problem { text: "bad request" } }
+}
+
+/// Facts as a reader reports them, as the JSON members after "id".
+priv fn facts(hidden: str, openings: str, face: str) -> str {
+    "\"hidden\":\"$hidden\",\"openings\":\"$openings\",\"face\":\"$face\""
+}
+
+/// One reader's list for June: cell i gets `rows[i]`; "" leaves the cell out.
+priv fn reader_list(name: str, rows: Vec<str>) -> str {
+    let list: Vec<str> = []
+    for i in 0..rows.len() {
+        if rows[i] == "" { continue }
+        list.push("{\"id\":\"r${i / 3}c${i % 3}-0\",${rows[i]}}")
+    }
+    "{\"reader\":\"$name\",\"readings\":[${std.text.join(list, ",")}]}"
+}
+
+priv fn put_readers(mut f: Files, readers: str) fails { Problem } {
+    let id = request_for(mut f, "june")?.request
+    f.put_text("visits/june/answers.json", "{\"version\":1,\"request\":\"$id\",\"readers\":[$readers]}")
+}
+
+test "the state follows from the facts by the frozen rule" {
+    let cases: Vec<(str, str, str, str)> = [
+        ("yes", "empty", "bare", "cant_see"),
+        ("yes", "unsure", "unsure", "cant_see"),
+        ("no", "empty", "finished", "open"),
+        ("no", "empty", "unsure", "open"),
+        ("no", "unsure", "finished", "cant_see"),
+        ("no", "fitted", "unsure", "cant_see"),
+        ("no", "fitted", "finished", "clad"),
+        ("no", "none", "insulation", "insulated"),
+        ("no", "fitted", "bare", "window_in"),
+        ("maybe", "fitted", "bare", ""),
+        ("no", "open", "bare", ""),
+        ("no", "fitted", "brick", ""),
+        ("yes", "", "bare", ""),
+        ("yes", "empty", "", ""),
+        ("", "fitted", "bare", ""),
+        ("Yes", "fitted", "bare", ""),
+    ]
+    for c in cases {
+        let got = state_from_facts(if c.0 == "" { "" } else { "\"${c.0}\"" }, if c.1 == "" { "" } else { "\"${c.1}\"" }, if c.2 == "" { "" } else { "\"${c.2}\"" })
+        let code: str = if got is .Some(s) { s.code() } else { "" }
+        assert code == c.3
+    }
+    assert state_from_facts("true", "\"fitted\"", "\"bare\"") is .None
+    assert state_from_facts("\"no\"", "null", "\"bare\"") is .None
+    assert state_from_facts("\"no\"", "\"fitted\"", "[\"bare\"]") is .None
+}
+
+test "two readers: the same state counts, anything else is Check this with both kept" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    let clad = facts("no", "fitted", "finished")
+    let bare = facts("no", "fitted", "bare")
+    let odd = "\"hidden\":true,\"openings\":\"fitted\",\"face\":\"bare\""
+    let a = reader_list("alpha", [clad.clone(), clad.clone(), clad.clone(), clad.clone(), odd.clone(), ""])
+    let b = reader_list("beta", [clad.clone(), bare.clone(), "", "\"hidden\":\"no\",\"openings\":\"fitted\"", odd.clone(), ""])
+    put_readers(mut f, "$a,$b")?
+    let out = report_of(mut f)?
+    let r = record(out)?
+    assert r.cells[0].after == "clad" && !r.cells[0].read_once
+    for i in 1..6u64 {
+        assert r.cells[i].after == "check" && !r.cells[i].read_once
+        assert r.cells[i].readers.len() == 2
+    }
+    assert r.cells[1].readers[0].state == "clad" && r.cells[1].readers[1].state == "window_in"
+    assert r.cells[2].readers[1].state == "no_answer"
+    assert r.cells[3].readers[1].state == "no_answer"
+    assert r.cells[1].note == "the two readers differ"
+    assert r.cells[5].note == "no reading yet"
+    assert r.visits[1].readers.len() == 2 && r.visits[1].reader == "alpha and beta"
+    assert r.visits[1].read_once == 0 && r.visits[0].read_once == 6
+    let page = text_of(out, "report/report.html")?
+    assert page.contains("alpha said: Clad") && page.contains("beta said: Window in") && page.contains("beta said: no answer")
+    let sheet = text_of(out, "report/report.csv")?
+    assert sheet.contains("\"alpha\",\"clad\",\"beta\",\"window_in\"")
+}
+
+test "one reader works and every cell it read is marked as read once" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    let bare = facts("no", "fitted", "bare")
+    put_readers(mut f, reader_list("alpha", [bare.clone(), bare.clone(), bare.clone(), bare.clone(), bare.clone(), ""]))?
+    let out = report_of(mut f)?
+    let r = record(out)?
+    assert r.cells[0].after == "window_in" && r.cells[0].read_once
+    assert r.cells[5].after == "check" && !r.cells[5].read_once
+    assert r.visits[1].read_once == 5
+    assert text_of(out, "report/report.html")?.contains("Read once, by alpha.")
+    assert text_of(out, "report/report.csv")?.contains("\"yes\",\"alpha\",\"window_in\",\"\",\"\"")
+}
+
+test "with two frames a reader has to agree with itself before it counts" {
+    let f = two_pictures()
+    answer(mut f, "may", "open", [])?
+    let id = request_for(mut f, "june")?.request
+    let one = "{\"id\":\"r0c0-0\",\"state\":\"clad\"},{\"id\":\"r0c0-1\",\"state\":\"open\"},{\"id\":\"r0c1-0\",\"state\":\"clad\"},{\"id\":\"r0c1-1\",\"state\":\"clad\"}"
+    let two = one.replace("\"open\"", "\"clad\"")
+    f.put_text("visits/june/answers.json", "{\"request\":\"$id\",\"readers\":[{\"reader\":\"alpha\",\"readings\":[$one]},{\"reader\":\"beta\",\"readings\":[$two]}]}")
+    let r = record(report_of(mut f)?)?
+    assert r.cells[0].after == "check" && r.cells[0].readers[0].state == "differs" && r.cells[0].readers[1].state == "clad"
+    assert r.cells[1].after == "clad"
+}
+
+test "answers files with the wrong readers are refused" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    let clad = facts("no", "fitted", "finished")
+    let a = reader_list("alpha", [clad.clone()])
+    let b = reader_list("beta", [clad.clone()])
+    let c = reader_list("gamma", [clad.clone()])
+    let both = reader_list("alpha", ["\"state\":\"clad\",${clad}"])
+    let cases: Vec<(str, str)> = [
+        ("$a,$b,$c", "one or two"),
+        ("", "one or two"),
+        ("$a,$a", "same name"),
+        (reader_list(" ", [clad.clone()]), "needs a name"),
+        (both, "both a state and facts"),
+    ]
+    for case in cases {
+        put_readers(mut f, case.0)?
+        with_params(mut f, "{}")
+        assert refusal("report", f).contains(case.1)
+    }
+    let id = request_for(mut f, "june")?.request
+    f.put_text("visits/june/answers.json", "{\"request\":\"$id\",\"readers\":[$a],\"readings\":[]}")
+    with_params(mut f, "{}")
+    assert refusal("report", f).contains("not both")
+}
+
+// Written by the engine of 2026-12-29 (commit c8b53ba) for this test project.
+priv const OLD_MAY: str = r#"{"version":1,"request":"c6dcdc2dbe848fd7","reader":"mimo-v2.6-flash","readings":[{"id":"r0c0-0","state":"covered"},{"id":"r0c1-0","state":"covered"},{"id":"r0c2-0","state":"covered"},{"id":"r1c0-0","state":"covered"},{"id":"r1c1-0","state":"covered"},{"id":"r1c2-0","state":"covered"}]}"#
+priv const OLD_JUNE: str = r#"{"version":1,"request":"7173bbc3eaa311fe","reader":"mimo-v2.6-flash","readings":[{"id":"r0c0-0","state":"covered"},{"id":"r0c1-0","state":"covered"},{"id":"r0c2-0","state":"covered"},{"id":"r1c0-0","state":"covered"},{"id":"r1c1-0","state":"covered"},{"id":"r1c2-0","state":"covered"}]}"#
+
+test "a project made by the earlier engine still opens, covered as insulated" {
+    let f = project("Wall")
+    f.put_text("visits/may/answers.json", OLD_MAY)
+    f.put_text("visits/june/answers.json", OLD_JUNE)
+    f.put_text("wall.json", wall_text("Wall", "\"planned\":[{\"floor\":1,\"state\":\"covered\",\"date\":\"2026-05-22\"}],"))
+    f.put_text("visits/june/corrections.json", "{\"wall\":\"${grid_mark(load_wall(f)?)}\",\"corrections\":[{\"floor\":1,\"bay\":1,\"state\":\"covered\"}]}")
+    let out = report_of(mut f)?
+    let r = record(out)?
+    assert r.visits[1].wall.insulated == 6 && r.cells[0].after == "insulated"
+    assert r.cells[3].after_by == "person" && r.cells[3].set_name == ""
+    assert r.planned[0].state == "insulated" && r.planned[0].reached == 3
+    let page = text_of(out, "report/report.html")?
+    assert page.contains("Set by a person (reading: Insulated)") && !page.contains("Covered")
+    // Facts were never asked for with those crops.
+    f.put_text("visits/june/answers.json", OLD_JUNE.replace("\"state\":\"covered\"", facts("no", "fitted", "bare")))
+    with_params(mut f, "{}")
+    assert refusal("report", f).contains("different set of crops")
+    f.put_text("visits/june/answers.json", OLD_JUNE.replace("7173bbc3eaa311fe", "c6dcdc2dbe848fd7"))
+    assert refusal("report", f).contains("different set of crops")
+}
+
+priv fn fix(mut f: Files, extra: str) -> Files fails { Problem } {
+    let grid: str = if extra.contains("\"grid\"") { "" } else { ",\"grid\":\"${grid_mark(load_wall(f)?)}\"" }
+    with_params(mut f, "{\"visit\":\"june\",$extra$grid}")
+    run("correct", f)?
+}
+
+priv const SAM: str = "\"floor\":1,\"bay\":2,\"state\":\"clad\",\"by\":\"Sam Lee\",\"date\":\"2026-12-30\""
+
+test "correct records who and when, wins, and survives a re-run" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [])?
+    let grid = record(report_of(mut f)?)?.grid
+    let out = fix(mut f, "$SAM,\"note\":\"walked it\",\"grid\":\"$grid\"")?
+    assert out.names().len() == 1
+    f.put("visits/june/corrections.json", out.take("visits/june/corrections.json")?)
+    // A second word on the same cell replaces the first; another cell is added.
+    let again = fix(mut f, SAM.replace("clad", "covered"))?
+    f.put("visits/june/corrections.json", again.take("visits/june/corrections.json")?)
+    let more = fix(mut f, SAM.replace("\"bay\":2", "\"bay\":3"))?
+    f.put("visits/june/corrections.json", more.take("visits/june/corrections.json")?)
+    let fixes = load_corrections(f, load_wall(f)?, "june")?
+    assert fixes.corrections.len() == 2 && fixes.corrections[0].state == "insulated"
+    assert fixes.corrections[0].by == "Sam Lee" && fixes.corrections[0].date == "2026-12-30"
+    for _ in 0..2u64 {
+        answer(mut f, "june", "open", [])?
+        let report = report_of(mut f)?
+        let r = record(report)?
+        assert r.cells[4].after == "insulated" && r.cells[4].after_by == "person" && r.cells[4].after_reading == "open"
+        assert r.cells[4].set_name == "Sam Lee" && r.cells[4].set_date == "2026-12-30"
+        assert text_of(report, "report/report.html")?.contains("Set by Sam Lee on 2026-12-30 (reading: Open)")
+        assert text_of(report, "report/report.csv")?.contains("\"Sam Lee\",\"2026-12-30\"")
+    }
+}
+
+test "correct refuses a missing name, a bad date, a wrong cell and another grid" {
+    let f = project("Wall")
+    let cases: Vec<(str, str)> = [
+        ("\"Sam Lee\"", "\"  \""),
+        (",\"by\":\"Sam Lee\"", ""),
+        ("2026-12-30", "30.12.2026"),
+        (",\"date\":\"2026-12-30\"", ""),
+        ("\"floor\":1", "\"floor\":3"),
+        ("\"bay\":2", "\"bay\":0"),
+        ("clad", "check"),
+    ]
+    for c in cases {
+        with_params(mut f, "{\"visit\":\"june\",${SAM.replace(c.0, c.1)},\"grid\":\"${grid_mark(load_wall(f)?)}\"}")
+        assert refusal("correct", f) != "" && !refusal("correct", f).contains("grid")
+    }
+    // A first correction has no file to check against: without the grid it is refused.
+    with_params(mut f, "{\"visit\":\"june\",$SAM}")
+    assert refusal("correct", f).contains("needs the grid")
+    with_params(mut f, "{\"visit\":\"june\",$SAM,\"grid\":\"0000000000000000\"}")
+    assert refusal("correct", f).contains("wall grid changed")
+    f.put_text("visits/june/corrections.json", "{\"wall\":\"0000000000000000\",\"corrections\":[{\"floor\":1,\"bay\":1,\"state\":\"clad\"}]}")
+    with_params(mut f, "{\"visit\":\"june\",$SAM,\"grid\":\"${grid_mark(load_wall(f)?)}\"}")
+    assert refusal("correct", f).contains("different wall grid")
+}
+
+test "each crop has a context picture of its whole wall, outlined in red" {
+    let f = project("Wall")
+    with_params(mut f, "{\"visit\":\"june\"}")
+    let out = run("request", f)?
+    let q = request_for(mut f, "june")?
+    assert q.cells.len() == 6 && q.cells[4].context == "context/r1c1-0.jpg"
+    let p = siteflights.vision.decode_picture(out.take("visits/june/request/context/r1c1-0.jpg")?)?
+    assert p.w == 240 && p.h == 160
+    // The middle cell of the bottom row: red on its edge, not in its middle.
+    let edge = (81 * 240 + 120) * 4
+    assert p.px[edge].to_u64() > 180 && p.px[edge + 1].to_u64() < 90
+    let middle = (120 * 240 + 120) * 4
+    assert p.px[middle].to_u64() == p.px[middle + 1].to_u64()
+    let big = context_of(siteflights.vision.Picture.blank(3000, 1500), siteflights.vision.CellRect { x: 0, y: 0, w: 1000, h: 750 })
+    assert big.w == 1200 && big.h == 600
+    assert big.px[1].to_u64() == 0 && big.px[(300 * 1200 + 200) * 4 + 1].to_u64() == 255
+}
+
+test "corners listed from another corner, or upside down, are refused" {
+    // Top left first; then the same wall started at the next, the opposite and the last corner.
+    let good: Vec<f64> = [90.0, 80.0, 550.0, 60.0, 560.0, 400.0, 80.0, 420.0]
+    let _q = quad_of(good)?
+    for start in 1..4u64 {
+        let turned: Vec<f64> = []
+        for i in 0..8u64 {
+            turned.push(good[(i + start * 2) % 8])
+        }
+        let refused = try {
+            let _ = quad_of(turned)?
+            ""
+        } catch { Problem { text } => text.clone() }
+        assert refused.contains("starting from the top left")
+    }
+}
+
+/// A JPEG that says it must be turned `tag` to be upright.
+priv fn tagged(tag: u8) -> Vec<u8> fails { Problem } {
+    let plain = jpeg(siteflights.vision.Picture.blank(96, 80))?
+    let exif: Vec<u8> = [0xffu8, 0xe1u8, 0u8, 34u8, 'E', 'x', 'i', 'f', 0u8, 0u8, 'I', 'I', 42u8, 0u8, 8u8, 0u8, 0u8, 0u8,
+        1u8, 0u8, 0x12u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, tag, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let out: Vec<u8> = [plain[0], plain[1]]
+    for b in exif {
+        out.push(b)
+    }
+    for i in 2..plain.len() {
+        out.push(plain[i])
+    }
+    out
+}
+
+test "a picture with a camera rotation tag is refused, not read unturned" {
+    let f = Files.new()
+    f.put("a.jpg", tagged(1u8)?)
+    let upright = decode(f, "a.jpg")?
+    assert upright.w == 96
+    f.put("b.jpg", tagged(6u8)?)
+    let why = try {
+        let _ = decode(f, "b.jpg")?
+        ""
+    } catch { Problem { text } => text.clone() }
+    assert why.contains("camera rotation tag")
+}
+
+test "the quick context picture is the same as outlining the whole wall and shrinking" {
+    let wall = siteflights.vision.Picture.blank(1873, 911)
+    let state: u64 = 7
+    for i in 0..wall.px.len() {
+        state = (state * 75 + 74) % 65537
+        wall.px[i] = (state % 256).to_u8()
+    }
+    for i in 0..wall.w * wall.h {
+        wall.px[i * 4 + 3] = 255u8
+    }
+    let cells: Vec<siteflights.vision.CellRect> = [
+        siteflights.vision.CellRect { x: 0, y: 0, w: 187, h: 91 },
+        siteflights.vision.CellRect { x: 561, y: 455, w: 188, h: 91 },
+        siteflights.vision.CellRect { x: 1686, y: 820, w: 187, h: 91 },
+    ]
+    let line = std.num.max(4u64, wall.w / 150)
+    for c in cells {
+        let slow = siteflights.vision.Picture { w: wall.w, h: wall.h, px: wall.px.clone() }
+        for y in 0..c.h {
+            for x in 0..c.w {
+                if x < line || y < line || x + line >= c.w || y + line >= c.h { slow.set(c.x + x, c.y + y, 255u8, 0u8, 0u8) }
+            }
+        }
+        let want = fit(move slow, CONTEXT_SIDE)
+        let got = context_of(wall, c)
+        assert got.w == want.w && got.h == want.h && got.px.len() == want.px.len()
+        for i in 0..got.px.len() {
+            assert got.px[i] == want.px[i]
+        }
+    }
+}
+
+test "the look grid is numbered: floors up the left, bays along the bottom" {
+    let grid = siteflights.vision.Grid.even(2, 3)?
+    let p = siteflights.vision.number_grid(siteflights.vision.Picture.blank(240, 160), grid)
+    // A black plate at the middle left of each row and the bottom of each column.
+    for at in [(3u64, 37u64), (3u64, 117u64), (31u64, 150u64), (191u64, 150u64)] {
+        assert p.px[(at.1 * 240 + at.0) * 4].to_u64() == 0
+    }
+    assert p.px[(80 * 240 + 120) * 4].to_u64() == 255
+}
+
+test "an answers file of an unknown version is refused" {
+    let f = project("Wall")
+    answer(mut f, "may", "open", [])?
+    answer(mut f, "june", "open", [])?
+    let text = std.text.from_utf8(f.take("visits/june/answers.json")?) ?? ""
+    f.put_text("visits/june/answers.json", text.replace("\"version\":1", "\"version\":2"))
+    with_params(mut f, "{}")
+    assert refusal("report", f).contains("version 2")
+}
+
+test "a reader whose two pictures differ is not counted as read once" {
+    let f = two_pictures()
+    let q = request_for(mut f, "june")?
+    let rows: Vec<str> = []
+    for c in q.cells {
+        let face: str = if c.id == "r0c0-1" { "finished" } else { "bare" }
+        rows.push("{\"id\":\"${c.id}\",${facts("no", "fitted", face)}}")
+    }
+    put_readers(mut f, "{\"reader\":\"solo\",\"readings\":[${std.text.join(rows, ",")}]}")?
+    answer(mut f, "may", "open", [])?
+    let r = record(report_of(mut f)?)?
+    assert r.cells[0].after == "check" && !r.cells[0].read_once
+    assert r.cells[1].after == "window_in" && r.cells[1].read_once
+    assert r.visits[1].read_once == 5
+}
+
+test "a name keeps only what a reader of the report can see" {
+    assert visible("\u{200B}\u{A0}", 80) == ""
+    assert visible("Sam\u{202E} Lee\u{FEFF}", 80) == "Sam Lee"
+    assert visible("Zoë Łuk", 80) == "Zoë Łuk"
+}
+
+test "a formula behind a separator is disarmed" {
+    let out = std.bytes.Bytes.new()
+    csv(mut out, "x;=1+1")
+    assert out.to_str()? == "\"x;'=1+1\""
+    let quoted = std.bytes.Bytes.new()
+    csv(mut quoted, "x;\"=1+1")
+    assert quoted.to_str()? == "\"x;\"\"'=1+1\""
+    assert visible("\u{FE0F}\u{1680}\u{1D173}", 80) == ""
+}

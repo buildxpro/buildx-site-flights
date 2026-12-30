@@ -1,0 +1,339 @@
+namespace siteflights.vision
+
+@derive(Copy)
+pub struct Pt { x: f64, y: f64 }
+
+/// Four corners in the order top left, top right, bottom right, bottom left.
+@derive(Copy)
+pub struct Quad { tl: Pt, tr: Pt, br: Pt, bl: Pt }
+
+pub fn Quad.points(q: Quad) -> [Pt; 4] { [q.tl, q.tr, q.br, q.bl] }
+
+pub fn Quad.rect(w: f64, h: f64) -> Quad {
+    Quad { tl: .{ x: 0.0, y: 0.0 }, tr: .{ x: w, y: 0.0 }, br: .{ x: w, y: h }, bl: .{ x: 0.0, y: h } }
+}
+
+/// True when the corners turn the same way (clockwise on screen) and no side is tiny.
+pub fn Quad.convex(q: Quad) -> bool {
+    let p = q.points()
+    for i in 0..4u64 {
+        let a = p[i]
+        let b = p[(i + 1) % 4]
+        let c = p[(i + 2) % 4]
+        if !(std.f64.is_finite(a.x) && std.f64.is_finite(a.y)) { return false }
+        let cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+        if !(cross > 16.0) { return false }
+    }
+    true
+}
+
+/// True when the corners really start at the top left: the upper and lower edges
+/// run rightwards more than they climb, and both sides run down more than they
+/// lean. A list started at another corner, or upside down, is not.
+pub fn Quad.upright(q: Quad) -> bool {
+    q.tr.x - q.tl.x > std.f64.abs(q.tr.y - q.tl.y)
+        && q.br.x - q.bl.x > std.f64.abs(q.br.y - q.bl.y)
+        && q.bl.y - q.tl.y > std.f64.abs(q.bl.x - q.tl.x)
+        && q.br.y - q.tr.y > std.f64.abs(q.br.x - q.tr.x)
+}
+
+pub fn Quad.area(q: Quad) -> f64 {
+    let p = q.points()
+    let sum: f64 = 0.0
+    for i in 0..4u64 {
+        let a = p[i]
+        let b = p[(i + 1) % 4]
+        sum = sum + a.x * b.y - b.x * a.y
+    }
+    std.f64.abs(sum) * 0.5
+}
+
+/// Is `p` inside this convex quad (clockwise on screen)?
+pub fn Quad.contains(q: Quad, p: Pt) -> bool {
+    let c = q.points()
+    for i in 0..4u64 {
+        let a = c[i]
+        let b = c[(i + 1) % 4]
+        if (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) < 0.0 { return false }
+    }
+    true
+}
+
+/// Row-major 3x3 projective map.
+@derive(Copy)
+pub struct Homography { m: [f64; 9] }
+
+pub fn Homography.identity() -> Homography {
+    Homography { m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] }
+}
+
+/// Maps a point. `.None` when it goes to or beyond the horizon.
+pub fn Homography.apply(h: Homography, p: Pt) -> Option<Pt> {
+    let w = h.m[6] * p.x + h.m[7] * p.y + h.m[8]
+    if !(w > 0.000000001) { return .None }
+    let x = (h.m[0] * p.x + h.m[1] * p.y + h.m[2]) / w
+    let y = (h.m[3] * p.x + h.m[4] * p.y + h.m[5]) / w
+    if !(std.f64.is_finite(x) && std.f64.is_finite(y)) { return .None }
+    .Some(Pt { x, y })
+}
+
+pub fn Homography.apply_quad(h: Homography, q: Quad) -> Option<Quad> {
+    let .Some(tl) = h.apply(q.tl) else { return .None }
+    let .Some(tr) = h.apply(q.tr) else { return .None }
+    let .Some(br) = h.apply(q.br) else { return .None }
+    let .Some(bl) = h.apply(q.bl) else { return .None }
+    .Some(Quad { tl, tr, br, bl })
+}
+
+/// The map back. `.None` when the map flattens the plane onto a line.
+pub fn Homography.inverse(h: Homography) -> Option<Homography> {
+    let m = h.m
+    let c: [f64; 9] = [
+        m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
+        m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
+        m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3],
+    ]
+    let det = m[0] * c[0] + m[1] * c[3] + m[2] * c[6]
+    if !(std.f64.abs(det) > 0.000000000001) { return .None }
+    let out: [f64; 9] = [0.0; 9]
+    for i in 0..9u64 {
+        out[i] = c[i] / det
+        if !std.f64.is_finite(out[i]) { return .None }
+    }
+    .Some(Homography { m: out })
+}
+
+/// `a` after `b`.
+pub fn Homography.compose(a: Homography, b: Homography) -> Homography {
+    let out: [f64; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for r in 0..3u64 {
+        for c in 0..3u64 {
+            out[r * 3 + c] = a.m[r * 3] * b.m[c] + a.m[r * 3 + 1] * b.m[3 + c] + a.m[r * 3 + 2] * b.m[6 + c]
+        }
+    }
+    Homography { m: out }
+}
+
+@derive(Copy)
+pub struct Pair { from: Pt, to: Pt }
+
+/// Similarity that centres points and scales their mean distance to sqrt(2).
+@derive(Copy)
+priv struct Frame { cx: f64, cy: f64, s: f64 }
+
+priv fn frame_of(pairs: [Pair], second: bool) -> Option<Frame> {
+    let n = pairs.len().to_f64()
+    let cx: f64 = 0.0
+    let cy: f64 = 0.0
+    for p in pairs {
+        let q = if second { p.to } else { p.from }
+        cx = cx + q.x
+        cy = cy + q.y
+    }
+    cx = cx / n
+    cy = cy / n
+    let dist: f64 = 0.0
+    for p in pairs {
+        let q = if second { p.to } else { p.from }
+        dist = dist + std.f64.sqrt((q.x - cx) * (q.x - cx) + (q.y - cy) * (q.y - cy))
+    }
+    dist = dist / n
+    if !(dist > 0.000001 && std.f64.is_finite(dist)) { return .None }
+    .Some(Frame { cx, cy, s: 1.4142135623730951 / dist })
+}
+
+/// Least-squares homography over four or more pairs: normalised direct linear
+/// transform with h33 fixed to 1. `.None` for collinear or otherwise degenerate sets.
+pub fn solve_homography(pairs: [Pair]) -> Option<Homography> {
+    if pairs.len() < 4 { return .None }
+    let .Some(a) = frame_of(pairs, false) else { return .None }
+    let .Some(b) = frame_of(pairs, true) else { return .None }
+    // Normal equations, 8 unknowns, right-hand side in column 8.
+    let n: [f64; 72] = [0.0; 72]
+    for p in pairs {
+        let x = (p.from.x - a.cx) * a.s
+        let y = (p.from.y - a.cy) * a.s
+        let u = (p.to.x - b.cx) * b.s
+        let v = (p.to.y - b.cy) * b.s
+        accumulate(mut n, [x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y, u])
+        accumulate(mut n, [0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y, v])
+    }
+    let .Some(s) = gauss(mut n) else { return .None }
+    let core = Homography { m: [s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], 1.0] }
+    let into = Homography { m: [a.s, 0.0, -a.s * a.cx, 0.0, a.s, -a.s * a.cy, 0.0, 0.0, 1.0] }
+    let back = Homography { m: [1.0 / b.s, 0.0, b.cx, 0.0, 1.0 / b.s, b.cy, 0.0, 0.0, 1.0] }
+    let h = back.compose(core.compose(into))
+    // Scale so the source centroid has positive depth, which `apply` relies on.
+    let depth = h.m[6] * a.cx + h.m[7] * a.cy + h.m[8]
+    if !(std.f64.abs(depth) > 0.000000001) { return .None }
+    let out: [f64; 9] = [0.0; 9]
+    for i in 0..9u64 {
+        out[i] = h.m[i] / depth
+        if !std.f64.is_finite(out[i]) { return .None }
+    }
+    .Some(Homography { m: out })
+}
+
+priv fn accumulate(mut n: [f64; 72], row: [f64; 9]) {
+    for r in 0..8u64 {
+        for c in 0..9u64 {
+            n[r * 9 + c] = n[r * 9 + c] + row[r] * row[c]
+        }
+    }
+}
+
+priv fn gauss(mut n: [f64; 72]) -> Option<[f64; 8]> {
+    let largest: f64 = 0.0
+    for i in 0..72u64 {
+        largest = std.f64.max(largest, std.f64.abs(n[i]))
+    }
+    let floor = largest * 0.00000000001
+    for col in 0..8u64 {
+        let best = col
+        for r in col + 1..8u64 {
+            if std.f64.abs(n[r * 9 + col]) > std.f64.abs(n[best * 9 + col]) { best = r }
+        }
+        if !(std.f64.abs(n[best * 9 + col]) > floor) { return .None }
+        if best != col {
+            for c in 0..9u64 {
+                let t = n[col * 9 + c]
+                n[col * 9 + c] = n[best * 9 + c]
+                n[best * 9 + c] = t
+            }
+        }
+        for r in 0..8u64 {
+            if r != col {
+                let f = n[r * 9 + col] / n[col * 9 + col]
+                for c in col..9u64 {
+                    n[r * 9 + c] = n[r * 9 + c] - f * n[col * 9 + c]
+                }
+            }
+        }
+    }
+    let out: [f64; 8] = [0.0; 8]
+    for i in 0..8u64 {
+        out[i] = n[i * 9 + 8] / n[i * 9 + i]
+    }
+    .Some(out)
+}
+
+/// The map taking the four corners of `from` onto those of `to`.
+pub fn quad_to_quad(from: Quad, to: Quad) -> Option<Homography> {
+    if !from.convex() || !to.convex() { return .None }
+    let a = from.points()
+    let b = to.points()
+    let pairs: Vec<Pair> = []
+    for i in 0..4u64 {
+        pairs.push(Pair { from: a[i], to: b[i] })
+    }
+    solve_homography(pairs)
+}
+
+@derive(Copy)
+pub struct RansacOptions {
+    iterations: u64 = 6000,
+    /// Reprojection error in pixels under which a match supports the model.
+    threshold: f64 = 3.0,
+    seed: u64 = 1,
+}
+
+pub struct Fit {
+    h: Homography,
+    inliers: Vec<u64>,
+    /// Root mean square reprojection error over the inliers, in pixels.
+    rms: f64,
+}
+
+priv fn error2(h: Homography, p: Pair) -> f64 {
+    let .Some(q) = h.apply(p.from) else { return 1000000000000.0 }
+    let dx = q.x - p.to.x
+    let dy = q.y - p.to.y
+    dx * dx + dy * dy
+}
+
+priv fn support(h: Homography, pairs: [Pair], limit2: f64, mut out: Vec<u64>) -> f64 {
+    out.clear()
+    let cost: f64 = 0.0
+    for i in 0..pairs.len() {
+        let e = error2(h, pairs[i])
+        if e <= limit2 {
+            out.push(i)
+            cost = cost + e
+        } else {
+            cost = cost + limit2
+        }
+    }
+    cost
+}
+
+/// Robust fit with a seeded generator: the same input gives the same answer.
+/// Models are ranked by truncated squared error, then refined on their inliers.
+pub fn ransac(pairs: [Pair], opts: RansacOptions) -> Option<Fit> {
+    let n = pairs.len()
+    if n < 4 { return .None }
+    let rng = Rng.new(opts.seed)
+    let limit2 = opts.threshold * opts.threshold
+    let best: Option<Homography> = .None
+    let best_cost: f64 = limit2 * n.to_f64()
+    let trial: Vec<u64> = []
+    let sample: Vec<Pair> = []
+    for _ in 0..std.num.min(opts.iterations, 100_000) {
+        let a = rng.below(n)
+        let b = rng.below(n)
+        let c = rng.below(n)
+        let d = rng.below(n)
+        if a == b || a == c || a == d || b == c || b == d || c == d { continue }
+        sample.clear()
+        sample.push(pairs[a])
+        sample.push(pairs[b])
+        sample.push(pairs[c])
+        sample.push(pairs[d])
+        if !orientation_kept(sample) { continue }
+        let .Some(h) = solve_homography(sample) else { continue }
+        let cost = support(h, pairs, limit2, mut trial)
+        if cost < best_cost && trial.len() >= 4 {
+            best_cost = cost
+            best = .Some(h)
+        }
+    }
+    let .Some(start) = best else { return .None }
+    let h = start
+    let inliers: Vec<u64> = []
+    let cost = support(h, pairs, limit2, mut inliers)
+    for _ in 0..5u64 {
+        sample.clear()
+        for i in inliers {
+            sample.push(pairs[i])
+        }
+        let .Some(next) = solve_homography(sample) else { break }
+        let next_cost = support(next, pairs, limit2, mut trial)
+        if !(next_cost < cost) { break }
+        cost = next_cost
+        h = next
+        inliers = trial.clone()
+    }
+    if inliers.len() < 4 { return .None }
+    let sum: f64 = 0.0
+    for i in inliers {
+        sum = sum + error2(h, pairs[i])
+    }
+    let rms = std.f64.sqrt(sum / inliers.len().to_f64())
+    .Some(Fit { h, inliers: move inliers, rms })
+}
+
+/// A flat wall seen from the same side keeps every triangle's turning direction.
+priv fn orientation_kept(s: Vec<Pair>) -> bool {
+    for skip in 0..4u64 {
+        let i = if skip == 0 { 1u64 } else { 0u64 }
+        let j = if skip <= 1 { 2u64 } else { 1u64 }
+        let k = if skip <= 2 { 3u64 } else { 2u64 }
+        let before = turn(s[i].from, s[j].from, s[k].from)
+        let after = turn(s[i].to, s[j].to, s[k].to)
+        if !(before * after > 0.0) { return false }
+    }
+    true
+}
+
+priv fn turn(a: Pt, b: Pt, c: Pt) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}

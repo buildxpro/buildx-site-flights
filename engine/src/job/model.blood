@@ -1,0 +1,338 @@
+namespace siteflights.job
+
+pub const MAX_CELLS: u64 = 400
+pub const MAX_FRAMES: u64 = 8
+pub const MAX_VISITS: u64 = 200
+pub const MAX_PLANNED: u64 = 50
+pub const MIN_CELL_SIDE: u64 = 24
+/// The most of the wall a flattened picture may hold, per side.
+pub const MAX_FLAT: u64 = 3000
+
+/// A cell's state. The order of the first four is the order work goes in.
+@derive(Eq, Show, Copy)
+pub enum State { Open, WindowIn, Insulated, Clad, CantSee, Check }
+
+pub fn State.code(s: State) -> str {
+    let text: str = match s {
+        .Open => "open",
+        .WindowIn => "window_in",
+        .Insulated => "insulated",
+        .Clad => "clad",
+        .CantSee => "cant_see",
+        .Check => "check",
+    }
+    text
+}
+
+pub fn State.words(s: State) -> str {
+    let text: str = match s {
+        .Open => "Open",
+        .WindowIn => "Window in",
+        .Insulated => "Insulated",
+        .Clad => "Clad",
+        .CantSee => "Can't see",
+        .Check => "Check this",
+    }
+    text
+}
+
+/// How far along a seen state is. `.None` for the two that say nothing about progress.
+pub fn State.rank(s: State) -> Option<u64> {
+    match s {
+        .Open => .Some(0u64),
+        .WindowIn => .Some(1u64),
+        .Insulated => .Some(2u64),
+        .Clad => .Some(3u64),
+        .CantSee => .None,
+        .Check => .None,
+    }
+}
+
+/// The five states a reader or a person may give. Nothing else passes. "covered"
+/// is what "insulated" was called in older files.
+pub fn parse_state(text: str) -> Option<State> {
+    if text == "open" {
+        .Some(State.Open)
+    } else if text == "window_in" {
+        .Some(State.WindowIn)
+    } else if text == "clad" {
+        .Some(State.Clad)
+    } else if text == "insulated" || text == "covered" {
+        .Some(State.Insulated)
+    } else if text == "cant_see" {
+        .Some(State.CantSee)
+    } else {
+        .None
+    }
+}
+
+/// The state that follows from a reader's three facts, by the frozen rule. Each
+/// argument is the JSON text of the value, empty when the key is missing. A
+/// missing key or any other value is no answer, never a state.
+pub fn state_from_facts(hidden: str, openings: str, face: str) -> Option<State> {
+    let h = fact(hidden, ["yes", "no"])
+    let o = fact(openings, ["empty", "fitted", "none", "unsure"])
+    let f = fact(face, ["bare", "insulation", "finished", "unsure"])
+    if h == "" || o == "" || f == "" {
+        .None
+    } else if h == "yes" {
+        .Some(State.CantSee)
+    } else if o == "empty" {
+        .Some(State.Open)
+    } else if o == "unsure" || f == "unsure" {
+        .Some(State.CantSee)
+    } else if f == "finished" {
+        .Some(State.Clad)
+    } else if f == "insulation" {
+        .Some(State.Insulated)
+    } else {
+        .Some(State.WindowIn)
+    }
+}
+
+/// The word a JSON value holds, if it is exactly one of `allowed`.
+priv fn fact(value: str, allowed: Vec<str>) -> str {
+    for word in allowed {
+        if value == "\"$word\"" { return word.clone() }
+    }
+    ""
+}
+
+@derive(std.Json)
+pub struct ReferenceSpec {
+    visit: str,
+    frame: str,
+    /// The four corners of the wall in the reference frame.
+    wall: Vec<f64>,
+    /// Four fixed things on the wall, tapped again on every later visit. Empty
+    /// means the wall corners themselves.
+    points: Vec<f64> = [],
+}
+
+@derive(std.Json)
+pub struct Planned {
+    /// 1 is the bottom floor; 0 is the whole wall.
+    floor: u64 = 0,
+    state: str,
+    date: str,
+}
+
+@derive(std.Json)
+pub struct WallFile {
+    name: str,
+    floors: u64,
+    bays: u64,
+    flat_width: u64,
+    flat_height: u64,
+    credit: str = "",
+    reference: ReferenceSpec,
+    /// Optional cell edges from 0 to 1, left to right and top to bottom.
+    cols: Vec<f64> = [],
+    rows: Vec<f64> = [],
+    planned: Vec<Planned> = [],
+}
+
+@derive(std.Json)
+pub struct FrameSpec {
+    file: str,
+    points: Vec<f64> = [],
+    /// Wall corners a person accepted after `look` showed an automatic line-up,
+    /// and the mark of the wall and picture they were accepted for.
+    confirmed: Vec<f64> = [],
+    confirmed_of: str = "",
+}
+
+@derive(std.Json)
+pub struct VisitFile {
+    date: str,
+    frames: Vec<FrameSpec>,
+}
+
+@derive(std.Json)
+pub struct RequestCell {
+    id: str,
+    row: u64,
+    col: u64,
+    floor: u64,
+    bay: u64,
+    frame: str,
+    seen: f64,
+    crop: str,
+    /// The whole flattened wall of the same frame with this cell outlined.
+    context: str = "",
+}
+
+@derive(std.Json)
+pub struct Request {
+    version: u64,
+    wall: str,
+    visit: str,
+    request: str,
+    /// What floor and bay numbers mean; corrections carry it.
+    grid: str,
+    prompt: str,
+    cells: Vec<RequestCell>,
+}
+
+/// One picture's answer: a state, or the three facts a reader reports. The facts
+/// are kept as raw JSON text, so a wrong kind of value is no answer rather than a
+/// broken file.
+@derive(std.Json)
+pub struct Reading {
+    id: str,
+    state: str = "",
+    @std.Json(raw, omit_empty)
+    hidden: str = "",
+    @std.Json(raw, omit_empty)
+    openings: str = "",
+    @std.Json(raw, omit_empty)
+    face: str = "",
+}
+
+@derive(std.Json)
+pub struct ReaderAnswers {
+    reader: str = "by hand",
+    readings: Vec<Reading>,
+}
+
+/// Either `readers` (one or two) or, the older shape, `reader` and `readings`.
+@derive(std.Json)
+pub struct Answers {
+    version: u64 = 1,
+    request: str,
+    reader: str = "by hand",
+    @std.Json(omit_empty)
+    readings: Option<Vec<Reading>> = .None,
+    @std.Json(omit_empty)
+    readers: Option<Vec<ReaderAnswers>> = .None,
+}
+
+@derive(std.Json)
+pub struct Correction {
+    floor: u64,
+    bay: u64,
+    state: str,
+    note: str = "",
+    /// Who set it and on what day; empty in older files.
+    @std.Json(omit_empty)
+    by: str = "",
+    @std.Json(omit_empty)
+    date: str = "",
+}
+
+@derive(std.Json)
+pub struct Corrections {
+    /// `grid_mark` of the wall they were made for.
+    wall: str = "",
+    corrections: Vec<Correction>,
+}
+
+priv fn json<T: std.Json>(files: Files, name: str) -> T fails { Problem } {
+    let bytes = files.take(name)?
+    if bytes.len() > MAX_JSON_BYTES { fail Problem { text: "$name is larger than 1 MB" } }
+    try { std.json.decode_bytes<T>(bytes)? } catch {
+        e => fail Problem { text: "$name is not valid: ${e.format_in(bytes)}" },
+    }
+}
+
+pub fn load_wall(files: Files) -> WallFile fails { Problem } {
+    let w = json<WallFile>(files, "wall.json")?
+    if w.floors == 0 || w.bays == 0 || w.floors > 100 || w.bays > 100 || w.floors * w.bays > MAX_CELLS {
+        fail Problem { text: "wall.json: floors and bays must be 1 or more, with at most $MAX_CELLS cells" }
+    }
+    if w.flat_width < 64 || w.flat_height < 64 || w.flat_width > MAX_FLAT || w.flat_height > MAX_FLAT {
+        fail Problem { text: "wall.json: flat_width and flat_height must be between 64 and $MAX_FLAT" }
+    }
+    let grid = grid_of(w)?
+    for row in 0..w.floors {
+        for col in 0..w.bays {
+            let c = grid.cell(row, col, w.flat_width, w.flat_height)
+            if c.w < MIN_CELL_SIDE || c.h < MIN_CELL_SIDE {
+                fail Problem { text: "wall.json: every cell needs at least $MIN_CELL_SIDE flat pixels each way; make flat_width or flat_height larger" }
+            }
+        }
+    }
+    if !safe_name(w.reference.visit) || !picture_name(w.reference.frame) {
+        fail Problem { text: "wall.json: reference visit and frame must be plain names (letters, digits, dot, dash, underscore)" }
+    }
+    if w.planned.len() > MAX_PLANNED { fail Problem { text: "wall.json: at most $MAX_PLANNED planned dates" } }
+    let named: Set<str> = Set.new()
+    for p in w.planned {
+        let step: str = if parse_state(p.state) is .Some(s) { s.code() } else { p.state.clone() }
+        if !named.insert("${p.floor} $step") {
+            fail Problem { text: "wall.json: planned names floor ${p.floor} and ${clean(p.state, 20)} twice; keep one date" }
+        }
+        if parse_state(p.state) is .None || p.state == "cant_see" || day_number(p.date) is .None || p.floor > w.floors {
+            fail Problem { text: "wall.json: each planned entry needs floor (0 to ${w.floors}), state (open, window_in, insulated or clad) and date (YYYY-MM-DD)" }
+        }
+    }
+    w
+}
+
+pub fn grid_of(w: WallFile) -> siteflights.vision.Grid fails { Problem } {
+    let custom = w.cols.len() != 0 || w.rows.len() != 0
+    if custom && (w.cols.len() != w.bays + 1 || w.rows.len() != w.floors + 1) {
+        fail Problem { text: "wall.json: cols needs bays+1 values and rows needs floors+1" }
+    }
+    try {
+        if custom {
+            siteflights.vision.Grid.new(w.cols.clone(), w.rows.clone())?
+        } else {
+            siteflights.vision.Grid.even(w.floors, w.bays)?
+        }
+    } catch {
+        _ => fail Problem { text: "wall.json: cols and rows must rise from 0 to 1" },
+    }
+}
+
+/// Changes when the floors, bays, cell edges or reference outline change: what
+/// a floor and bay number mean.
+pub fn grid_mark(w: WallFile) -> str {
+    let text = "${w.floors} ${w.bays} ${std.json.encode(w.cols)} ${std.json.encode(w.rows)} ${w.reference.visit} ${w.reference.frame} ${std.json.encode(w.reference.wall)}"
+    hex(mix(HASH_START, std.bytes.of_str(text)))
+}
+
+/// Ties a confirmed line-up to the wall and the picture it was shown on.
+pub fn frame_mark(files: Files, w: WallFile, name: str) -> str fails { Problem } {
+    let start = mix(HASH_START, std.bytes.of_str("${grid_mark(w)} ${std.json.encode(w.reference.points)}"))
+    hex(mix(start, files.take(name)?))
+}
+
+pub fn load_visit(files: Files, id: str) -> VisitFile fails { Problem } {
+    if !safe_name(id) { fail Problem { text: "a visit folder needs a plain name (letters, digits, dot, dash, underscore)" } }
+    let name = "visits/$id/visit.json"
+    let v = json<VisitFile>(files, name)?
+    if day_number(v.date) is .None { fail Problem { text: "$name: date must be YYYY-MM-DD" } }
+    if v.frames.len() == 0 || v.frames.len() > MAX_FRAMES { fail Problem { text: "$name: list 1 to $MAX_FRAMES frames" } }
+    for i in 0..v.frames.len() {
+        if !picture_name(v.frames[i].file) {
+            fail Problem { text: "$name: frame files are plain .jpg, .png or .bmp names inside the visit folder" }
+        }
+        for j in 0..i {
+            if v.frames[j].file == v.frames[i].file { fail Problem { text: "$name: the same frame is listed twice" } }
+        }
+    }
+    v
+}
+
+pub fn load_answers(files: Files, name: str) -> Answers fails { Problem } {
+    json<Answers>(files, name)?
+}
+
+/// Corrections of one visit, checked against the wall. None when there is no file.
+pub fn load_corrections(files: Files, w: WallFile, id: str) -> Corrections fails { Problem } {
+    let name = "visits/$id/corrections.json"
+    if !files.has(name) { return Corrections { corrections: [] } }
+    let c = json<Corrections>(files, name)?
+    if c.corrections.len() > 0 && c.wall != grid_mark(w) {
+        fail Problem { text: "$name was made for a different wall grid, or does not say which. Floor and bay numbers may now mean other cells: check each one, then set \"wall\" to the \"grid\" value in request.json." }
+    }
+    for x in c.corrections {
+        if x.floor == 0 || x.floor > w.floors || x.bay == 0 || x.bay > w.bays {
+            fail Problem { text: "$name: floor is 1 to ${w.floors} and bay is 1 to ${w.bays}" }
+        }
+        if x.date != "" && day_number(x.date) is .None { fail Problem { text: "$name: date must be YYYY-MM-DD" } }
+        if parse_state(x.state) is .None { fail Problem { text: "$name: state must be open, window_in, clad, insulated or cant_see" } }
+    }
+    c
+}

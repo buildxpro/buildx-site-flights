@@ -1,0 +1,433 @@
+namespace siteflights.vision
+
+// Random inputs for the maths, then planted faults: every way a line-up can be
+// wrong has to end in a refusal, never in a confident answer.
+
+priv fn unit(mut r: Rng) -> f64 { r.below(100_000).to_f64() / 100_000.0 }
+
+priv fn jitter(mut r: Rng, q: Quad, by: f64) -> Quad {
+    Quad {
+        tl: .{ x: q.tl.x + (unit(mut r) - 0.5) * by, y: q.tl.y + (unit(mut r) - 0.5) * by },
+        tr: .{ x: q.tr.x + (unit(mut r) - 0.5) * by, y: q.tr.y + (unit(mut r) - 0.5) * by },
+        br: .{ x: q.br.x + (unit(mut r) - 0.5) * by, y: q.br.y + (unit(mut r) - 0.5) * by },
+        bl: .{ x: q.bl.x + (unit(mut r) - 0.5) * by, y: q.bl.y + (unit(mut r) - 0.5) * by },
+    }
+}
+
+priv fn wall_quad() -> Quad {
+    Quad { tl: .{ x: 90.0, y: 70.0 }, tr: .{ x: 550.0, y: 70.0 }, br: .{ x: 550.0, y: 410.0 }, bl: .{ x: 90.0, y: 410.0 } }
+}
+
+priv fn apart(a: Pt, b: Pt) -> f64 {
+    std.f64.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+}
+
+priv fn worst_corner(a: Quad, b: Quad) -> f64 {
+    let p = a.points()
+    let q = b.points()
+    let worst: f64 = 0.0
+    for i in 0..4u64 {
+        worst = std.f64.max(worst, apart(p[i], q[i]))
+    }
+    worst
+}
+
+priv fn block(mut g: Gray, x0: u64, y0: u64, w: u64, h: u64, v: u8) {
+    for y in y0..std.num.min(y0 + h, g.h) {
+        for x in x0..std.num.min(x0 + w, g.w) {
+            g.px[y * g.w + x] = v
+        }
+    }
+}
+
+/// A wall with no two places alike.
+priv fn textured(seed: u64) -> Gray {
+    let r = Rng.new(seed + 100)
+    let g = Gray.filled(640, 480, 110u8)
+    for _ in 0..450u64 {
+        let x = r.below(630)
+        let y = r.below(470)
+        let w = 5 + r.below(30)
+        let h = 5 + r.below(30)
+        let v = r.below(256).to_u8()
+        block(mut g, x, y, w, h, v)
+    }
+    g
+}
+
+/// A wall of identical windows: the hardest thing to line up honestly.
+priv fn repeating() -> Gray {
+    let g = Gray.filled(640, 480, 150u8)
+    for row in 0..8u64 {
+        for col in 0..10u64 {
+            block(mut g, col * 64 + 12, row * 60 + 10, 36, 40, 40u8)
+            block(mut g, col * 64 + 28, row * 60 + 10, 4, 40, 200u8)
+            block(mut g, col * 64 + 12, row * 60 + 24, 36, 4, 200u8)
+        }
+    }
+    g
+}
+
+/// `src` as a camera would see it if the wall corners moved from `from` to `to`.
+priv fn warped(src: Gray, from: Quad, to: Quad) -> Gray {
+    let out = Gray.filled(src.w, src.h, 0u8)
+    let .Some(back) = quad_to_quad(to, from) else { return out }
+    for y in 0..src.h {
+        for x in 0..src.w {
+            let p = back.apply(.{ x: x.to_f64(), y: y.to_f64() })
+            if p is .Some(q) && q.x >= 0.0 && q.y >= 0.0 && q.x <= (src.w - 1).to_f64() && q.y <= (src.h - 1).to_f64() {
+                out.px[y * src.w + x] = (src.sample(q.x, q.y) + 0.5).to_u8()
+            }
+        }
+    }
+    out
+}
+
+priv fn run_line_up(move reference: Gray, target: Gray) -> LineUp fails { VisionError } {
+    let prepared = prepare_reference(move reference, wall_quad())?
+    let found = target_features(target)
+    line_up(prepared, target, found, Thresholds {})
+}
+
+test "four corners map onto four corners and back" (seed: u64) {
+    let r = Rng.new(seed)
+    for _ in 0..200u64 {
+        let from = jitter(mut r, wall_quad(), 80.0)
+        let to = jitter(mut r, wall_quad(), 120.0)
+        let .Some(there) = quad_to_quad(from, to) else { assert false; return }
+        let .Some(back) = quad_to_quad(to, from) else { assert false; return }
+        let .Some(mapped) = there.apply_quad(from) else { assert false; return }
+        assert worst_corner(mapped, to) < 0.000001
+        let p = Pt { x: 100.0 + unit(mut r) * 400.0, y: 80.0 + unit(mut r) * 300.0 }
+        let .Some(q) = there.apply(p) else { assert false; return }
+        let .Some(again) = back.apply(q) else { assert false; return }
+        assert apart(p, again) < 0.000001
+    }
+}
+
+test "the robust fit recovers a known map through wrong matches" (seed: u64) {
+    let r = Rng.new(seed)
+    let .Some(truth) = quad_to_quad(wall_quad(), jitter(mut r, wall_quad(), 100.0)) else { assert false; return }
+    let pairs: Vec<Pair> = []
+    for i in 0..200u64 {
+        let p = Pt { x: unit(mut r) * 640.0, y: unit(mut r) * 480.0 }
+        let .Some(q) = truth.apply(p) else { continue }
+        // Two in five are nonsense.
+        let to = if i % 5 < 2 { Pt { x: unit(mut r) * 640.0, y: unit(mut r) * 480.0 } } else { q }
+        pairs.push(Pair { from: p, to })
+    }
+    let .Some(fit) = ransac(pairs, RansacOptions {}) else { assert false; return }
+    let .Some(a) = fit.h.apply_quad(wall_quad()) else { assert false; return }
+    let .Some(b) = truth.apply_quad(wall_quad()) else { assert false; return }
+    assert worst_corner(a, b) < 0.5
+    assert fit.inliers.len() >= 115
+}
+
+test "points on one line give no map" {
+    let pairs: Vec<Pair> = []
+    for i in 0..40u64 {
+        let t = i.to_f64() * 7.0
+        pairs.push(Pair { from: .{ x: t, y: t * 2.0 }, to: .{ x: t + 5.0, y: t * 2.0 } })
+    }
+    assert solve_homography(pairs) is .None
+    assert ransac(pairs, RansacOptions {}) is .None
+}
+
+test "fewer than four matches give no map" {
+    let pairs: Vec<Pair> = [Pair { from: .{ x: 0.0, y: 0.0 }, to: .{ x: 0.0, y: 0.0 } }]
+    assert solve_homography(pairs) is .None
+    assert ransac(pairs, RansacOptions {}) is .None
+}
+
+test "random matches never reach the acceptance bar" (seed: u64) {
+    let r = Rng.new(seed)
+    let pairs: Vec<Pair> = []
+    for _ in 0..300u64 {
+        pairs.push(Pair {
+            from: .{ x: unit(mut r) * 640.0, y: unit(mut r) * 480.0 },
+            to: .{ x: unit(mut r) * 640.0, y: unit(mut r) * 480.0 },
+        })
+    }
+    let support: u64 = if ransac(pairs, RansacOptions {}) is .Some(fit) { fit.inliers.len() } else { 0 }
+    assert support < Thresholds {}.min_inliers
+}
+
+test "a moved camera on a textured wall is accepted and accurate" (seed: u64) {
+    let r = Rng.new(seed)
+    let to = jitter(mut r, wall_quad(), 50.0)
+    let target = warped(textured(seed), wall_quad(), to)
+    let m = run_line_up(textured(seed), target)?
+    assert m.verdict == .Accepted
+    assert worst_corner(m.quad, to) < 4.0
+}
+
+test "another wall is refused" (seed: u64) {
+    let m = run_line_up(textured(seed), textured(seed + 1000))?
+    assert m.verdict != .Accepted
+}
+
+test "a repeating wall is never accepted in the wrong place" (seed: u64) {
+    let r = Rng.new(seed)
+    let to = jitter(mut r, wall_quad(), 40.0)
+    let target = warped(repeating(), wall_quad(), to)
+    let m = run_line_up(repeating(), target)?
+    if m.verdict == .Accepted { assert worst_corner(m.quad, to) < 6.0 }
+}
+
+test "a picture with no corners is refused" {
+    let m = run_line_up(textured(1), Gray.filled(640, 480, 90u8))?
+    assert m.verdict == .TooFewMatches
+}
+
+test "each acceptance limit refuses on its own" {
+    let good = LineUp {
+        verdict: .Accepted,
+        map: Homography.identity(),
+        quad: wall_quad(),
+        matches: 100,
+        inliers: 80,
+        rms: 1.0,
+        spread: 12,
+        rival: 0,
+        agreement: 0.8,
+        lead: 0.5,
+    }
+    let limits = Thresholds {}
+    assert judge(good, wall_quad(), 640, 480, limits) == .Accepted
+    let m = good
+    m.inliers = 20
+    assert judge(m, wall_quad(), 640, 480, limits) == .TooFewInliers
+    m = good
+    m.rms = 5.0
+    assert judge(m, wall_quad(), 640, 480, limits) == .ErrorTooHigh
+    m = good
+    m.spread = 3
+    assert judge(m, wall_quad(), 640, 480, limits) == .InliersBunched
+    m = good
+    m.quad = Quad.rect(20.0, 20.0)
+    assert judge(m, wall_quad(), 640, 480, limits) == .BadShape
+    m = good
+    m.rival = 70
+    assert judge(m, wall_quad(), 640, 480, limits) == .Ambiguous
+    m = good
+    m.agreement = 0.05
+    assert judge(m, wall_quad(), 640, 480, limits) == .PictureDisagrees
+    m = good
+    m.quad = Quad { tl: .{ x: 900.0, y: 70.0 }, tr: .{ x: 1360.0, y: 70.0 }, br: .{ x: 1360.0, y: 410.0 }, bl: .{ x: 900.0, y: 410.0 } }
+    assert judge(m, wall_quad(), 640, 480, limits) == .OutOfFrame
+}
+
+test "crossed or anticlockwise corners are not a wall" {
+    let q = wall_quad()
+    let crossed = Quad { tl: q.tl, tr: q.br, br: q.tr, bl: q.bl }
+    let backwards = Quad { tl: q.tl, tr: q.bl, br: q.br, bl: q.tr }
+    assert !crossed.convex()
+    assert !backwards.convex()
+    assert quad_to_quad(crossed, q) is .None
+}
+
+test "cells tile the flat wall with no gap and no overlap" (seed: u64) {
+    let r = Rng.new(seed)
+    for _ in 0..100u64 {
+        let floors = 1 + r.below(20)
+        let bays = 1 + r.below(20)
+        let w = 200 + r.below(1500)
+        let h = 200 + r.below(1500)
+        let grid = Grid.even(floors, bays)?
+        let area: u64 = 0
+        for row in 0..floors {
+            for col in 0..bays {
+                let c = grid.cell(row, col, w, h)
+                area = area + c.w * c.h
+                if col + 1 < bays { assert grid.cell(row, col + 1, w, h).x == c.x + c.w }
+                if row + 1 < floors { assert grid.cell(row + 1, col, w, h).y == c.y + c.h }
+            }
+        }
+        assert area == w * h
+    }
+}
+
+test "bad grids are refused" {
+    assert (try Grid.even(0, 3)) is .Err(_)
+    assert (try Grid.even(3, 101)) is .Err(_)
+    assert (try Grid.new([0.0, 0.6, 0.4, 1.0], [0.0, 1.0])) is .Err(_)
+    assert (try Grid.new([0.1, 1.0], [0.0, 1.0])) is .Err(_)
+}
+
+test "flattening is repeatable and marks what the frame did not show" {
+    let src = Picture.blank(320, 240)
+    let q = Quad { tl: .{ x: -50.0, y: 20.0 }, tr: .{ x: 200.0, y: 20.0 }, br: .{ x: 200.0, y: 200.0 }, bl: .{ x: -50.0, y: 200.0 } }
+    let a = flatten(src, q, 250, 180)?
+    let b = flatten(src, q, 250, 180)?
+    assert a.picture.px == b.picture.px
+    let cell = crop_cell(a, Grid.even(1, 5)?, 0, 0)?
+    assert cell.seen == 0.0
+    assert crop_cell(a, Grid.even(1, 5)?, 0, 4)?.seen == 1.0
+    assert (try flatten(src, q, 10, 10)) is .Err(_)
+}
+
+test "junk bytes are an error, not a trap" (seed: u64) {
+    let r = Rng.new(seed)
+    for n in 0..60u64 {
+        let bytes: Vec<u8> = []
+        // Half start like a JPEG or PNG and then turn to noise.
+        if n % 3 == 1 { bytes.push(0xFFu8); bytes.push(0xD8u8); bytes.push(0xFFu8) }
+        if n % 3 == 2 { bytes.push(0x89u8); bytes.push(0x50u8); bytes.push(0x4Eu8); bytes.push(0x47u8) }
+        for _ in 0..n * 7 {
+            bytes.push(r.below(256).to_u8())
+        }
+        assert (try decode_picture(bytes)) is .Err(_)
+    }
+}
+
+test "the same pictures give the same answer" {
+    let to = jitter(mut Rng.new(5), wall_quad(), 50.0)
+    let a = run_line_up(textured(3), warped(textured(3), wall_quad(), to))?
+    let b = run_line_up(textured(3), warped(textured(3), wall_quad(), to))?
+    assert a.inliers == b.inliers
+    assert a.map.m == b.map.m
+}
+
+test "a map and its inverse cancel" (seed: u64) {
+    let r = Rng.new(seed)
+    for _ in 0..100u64 {
+        let .Some(h) = quad_to_quad(wall_quad(), jitter(mut r, wall_quad(), 100.0)) else { assert false; return }
+        let .Some(back) = h.inverse() else { assert false; return }
+        let p = Pt { x: unit(mut r) * 640.0, y: unit(mut r) * 480.0 }
+        let .Some(q) = h.apply(p) else { continue }
+        let .Some(again) = back.apply(q) else { assert false; return }
+        assert apart(p, again) < 0.000001
+    }
+    assert (Homography { m: [1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0] }).inverse() is .None
+}
+
+test "dark, blurred and repeated frames are dropped" {
+    let sharp = measure(textured(1))
+    let other = measure(textured(2))
+    let soft = measure(textured(3).smoothed().smoothed().smoothed().smoothed())
+    let dark = measure(Gray.filled(640, 480, 5u8))
+    let verdicts = pick_frames([sharp, sharp, other, soft, dark], PickOptions {})
+    assert verdicts[2] == .Keep
+    assert verdicts[3] == .Blurred
+    assert verdicts[4] == .Dark
+    assert (verdicts[0] == .Copy) != (verdicts[1] == .Copy)
+}
+
+/// Identical 64 x 60 windows with light noise and a few marks, on a wall wider
+/// than the frame; the picture is `pan` pixels along it.
+priv fn facade(seed: u64, marks: u64, mark_seed: u64, pan: u64) -> Gray {
+    let r = Rng.new(seed * 31 + pan + 500)
+    let wide = Gray.filled(768, 480, 150u8)
+    for row in 0..8u64 {
+        for col in 0..12u64 {
+            block(mut wide, col * 64 + 12, row * 60 + 10, 36, 40, 40u8)
+            block(mut wide, col * 64 + 28, row * 60 + 10, 4, 40, 200u8)
+            block(mut wide, col * 64 + 12, row * 60 + 24, 36, 4, 200u8)
+        }
+    }
+    let m = Rng.new(mark_seed + 900)
+    for _ in 0..marks {
+        let x = 100 + m.below(440)
+        let y = 80 + m.below(300)
+        let w = 8 + m.below(14)
+        let h = 8 + m.below(14)
+        block(mut wide, x, y, w, h, m.below(256).to_u8())
+    }
+    let out = Gray.filled(640, 480, 0u8)
+    for y in 0..480u64 {
+        for x in 0..640u64 {
+            // Noise belongs to the picture, not the wall.
+            out.px[y * 640 + x] = (wide.px[y * 768 + x + pan].to_u64() + r.below(5) - 2).to_u8()
+        }
+    }
+    out
+}
+
+test "a picture panned by one bay is never accepted one bay off" {
+    let there = wall_quad()
+    there.tl.x = there.tl.x - 64.0
+    there.tr.x = there.tr.x - 64.0
+    there.br.x = there.br.x - 64.0
+    there.bl.x = there.bl.x - 64.0
+    let wrong: u64 = 0
+    for seed in 0..3u64 {
+        for differ in 0..2u64 {
+            let marks = 5 + seed % 6
+            let m = run_line_up(facade(seed, marks, seed, 0), facade(seed, marks, seed + differ * 77, 64))?
+            if m.verdict == .Accepted && worst_corner(m.quad, there) > 6.0 { wrong = wrong + 1 }
+        }
+    }
+    assert wrong == 0
+}
+
+test "every acceptance limit sits where it says, on both sides" {
+    let at = LineUp {
+        verdict: .Accepted,
+        map: Homography.identity(),
+        quad: wall_quad(),
+        matches: 100,
+        inliers: 30,
+        rms: 2.2,
+        spread: 7,
+        rival: 17,
+        agreement: 0.30,
+        lead: 0.05,
+    }
+    let limits = Thresholds {}
+    assert judge(at, wall_quad(), 640, 480, limits) == .Accepted
+    let m = at
+    m.inliers = 29
+    assert judge(m, wall_quad(), 640, 480, limits) == .TooFewInliers
+    m = at
+    m.rms = 2.2001
+    assert judge(m, wall_quad(), 640, 480, limits) == .ErrorTooHigh
+    m = at
+    m.spread = 6
+    assert judge(m, wall_quad(), 640, 480, limits) == .InliersBunched
+    m = at
+    m.rival = 18
+    assert judge(m, wall_quad(), 640, 480, limits) == .Ambiguous
+    m = at
+    m.agreement = 0.2999
+    assert judge(m, wall_quad(), 640, 480, limits) == .PictureDisagrees
+    m = at
+    m.lead = 0.0499
+    assert judge(m, wall_quad(), 640, 480, limits) == .LooksShifted
+}
+
+/// A grey 24-bit BMP of the given size.
+priv fn tall_bmp(w: u64, h: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let size = (w * 3 + 3) / 4 * 4 * h
+    b.push_str("BM")
+    for v in [(54 + size).to_u32(), 0u32, 54u32, 40u32, w.to_u32(), h.to_u32()] {
+        b.push_u32_le(v)
+    }
+    b.push_byte(1u8)
+    b.push_byte(0u8)
+    b.push_byte(24u8)
+    b.push_byte(0u8)
+    for _ in 0..6u64 {
+        b.push_u32_le(0u32)
+    }
+    for _ in 0..size {
+        b.push_byte(128u8)
+    }
+    b.into_vec()
+}
+
+priv fn decodes(w: u64, h: u64) -> str {
+    try {
+        let _ = decode_picture(tall_bmp(w, h))?
+        "ok"
+    } catch {
+        VisionError.TooLarge => "too large",
+        e => "refused: $e",
+    }
+}
+
+test "a side longer than the engine can resize is refused, not trapped on" {
+    assert decodes(64, 20_000) == "ok"
+    assert decodes(64, 20_001) == "too large"
+    assert decodes(20_001, 64) == "too large"
+}

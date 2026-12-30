@@ -1,0 +1,47 @@
+namespace siteflights.wasm
+
+// The browser entry point. JavaScript owns both buffers; see web/siteflights.js.
+// Writes the answer into `out` and returns its length, or returns the length
+// needed and writes nothing when `out` is too small.
+
+@export("wd_run")
+pub fn c_run(input: [u8], mut out: [u8]) -> u32 {
+    let produced = siteflights.job.run_packed(input)
+    if produced.len() > out.len() { return produced.len().to_u32() }
+    for i in 0..produced.len() {
+        out[i] = produced[i]
+    }
+    produced.len().to_u32()
+}
+
+// The same in three steps, so a large answer is worked out once: `wd_start`
+// runs the operation and keeps the answer, `wd_size` says how long it is and
+// `wd_take` copies it out and lets it go.
+
+/// A handle to the kept answer; 0 when there is no room to keep it.
+@export("wd_start")
+pub fn c_start(input: [u8]) -> u64 {
+    match std.hot.try_box_new(siteflights.job.run_packed(input)) {
+        .Ok(handle) => handle,
+        .Err(_) => 0u64,
+    }
+}
+
+/// The length of a kept answer; 0 for a handle that holds none.
+@export("wd_size")
+pub fn c_size(handle: u64) -> u32 {
+    let size: Option<u32> = std.hot.try_with_box(handle, |answer: Vec<u8>| answer.len().to_u32())
+    size ?? 0u32
+}
+
+/// Copies a kept answer into `out`, drops it and returns its length. Returns 0
+/// and keeps it when `out` is too small.
+@export("wd_take")
+pub fn c_take(handle: u64, mut out: [u8]) -> u32 {
+    if c_size(handle).to_u64() > out.len() { return 0u32 }
+    let .Some(answer) = std.hot.try_box_into_inner<Vec<u8>>(handle) else { return 0u32 }
+    for i in 0..answer.len() {
+        out[i] = answer[i]
+    }
+    answer.len().to_u32()
+}

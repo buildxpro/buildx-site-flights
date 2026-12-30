@@ -1,0 +1,26 @@
+namespace siteflights.vision
+
+/// SplitMix64: the same seed gives the same stream on every target.
+@derive(Copy)
+pub struct Rng { state: u64 }
+
+pub fn Rng.new(seed: u64) -> Rng { Rng { state: seed } }
+
+@overflow(wrap)
+pub fn Rng.next(mut r: Rng) -> u64 {
+    r.state = r.state + 0x9E37_79B9_7F4A_7C15u64
+    let z = r.state
+    z = (z ^ (z >> 30u64)) * 0xBF58_476D_1CE4_E5B9u64
+    z = (z ^ (z >> 27u64)) * 0x94D0_49BB_1331_11EBu64
+    z ^ (z >> 31u64)
+}
+
+/// A number in [0, n). `n` must be above zero.
+pub fn Rng.below(mut r: Rng, n: u64) -> u64 requires n > 0 {
+    r.next() % n
+}
+
+/// Ordering for sorting finite numbers.
+pub fn order(a: f64, b: f64) -> std.Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}

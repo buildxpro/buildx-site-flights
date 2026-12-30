@@ -1,0 +1,373 @@
+namespace siteflights.job
+
+priv const STYLE: str = r#":root{color-scheme:light dark;--bg:#fff;--ink:#16181b;--soft:#565d66;--line:#d5d9de;--flag:#9a3412}
+@media (prefers-color-scheme:dark){:root{--bg:#121416;--ink:#eceef0;--soft:#a8afb8;--line:#343a41;--flag:#fdba74}}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:70rem;margin:0 auto;padding:1rem}
+h1{font-size:1.7rem;line-height:1.2;margin:.5rem 0}
+h2{font-size:1.3rem;margin:2rem 0 .5rem;border-top:1px solid var(--line);padding-top:1rem}
+h3{font-size:1.05rem;margin:1.25rem 0 .25rem}
+a{color:inherit;text-underline-offset:3px}
+a.n{font-weight:700;padding:.6rem .35rem;margin:0 -.35rem}
+.date{white-space:nowrap}
+p{margin:.4rem 0}
+ul{margin:.4rem 0;padding-left:1.2rem}
+.soft{color:var(--soft)}
+.flag{color:var(--flag);font-weight:700}
+.pairs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(17rem,100%),1fr));gap:1rem}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;align-content:start}
+.pair h4{grid-column:1/-1;margin:0;font-size:1rem}
+figure{margin:0;min-width:0}
+figcaption{font-size:.85rem}
+.ph{width:100%;background-size:100% 100%;border:1px solid var(--line)}
+img{display:block;max-width:100%;height:auto;border:1px solid var(--line)}
+.group{display:none}
+.group:target{display:block}
+footer{margin-top:2rem;border-top:1px solid var(--line);padding-top:1rem}
+"#
+
+priv fn add(mut o: std.bytes.Bytes, text: str) { o.push_str(text) }
+
+priv fn number(mut o: std.bytes.Bytes, n: u64, anchor: str) {
+    if n == 0 {
+        o.push_str("0")
+    } else {
+        o.push_str("<a class=\"n\" href=\"#")
+        o.push_str(anchor)
+        o.push_str("\">")
+        o.push_u64(n)
+        o.push_str("</a>")
+    }
+}
+
+/// One picture, embedded once and shown wherever its class is used.
+priv fn style(mut o: std.bytes.Bytes, name: str, picture: siteflights.vision.Picture) {
+    add(mut o, ".$name{aspect-ratio:${picture.w}/${picture.h};background-image:url(data:image/jpeg;base64,")
+    base64(mut o, jpeg(picture) ?? [])
+    add(mut o, ")}\n")
+}
+
+/// Floor 3, bay 2.
+priv fn place(w: WallFile, c: BuiltCell) -> str { "Floor ${w.floors - c.row}, bay ${c.col + 1}" }
+
+/// One photo with its words. `v` is the visit's position in the report.
+priv fn photo(mut o: std.bytes.Bytes, w: WallFile, visits: Vec<VisitResult>, v: u64, i: u64) {
+    let c = visits[v].built.cells[i]
+    let d = visits[v].decisions[i]
+    add(mut o, "<figure>")
+    // A cell no frame showed enough of still gets its best picture.
+    let pictures = std.num.max(c.reads.len(), 1u64)
+    for n in 0..pictures {
+        add(mut o, "<div class=\"ph c$v-$i-$n\" role=\"img\" aria-label=\"")
+        html(mut o, "Photo: ${place(w, c)} on ${visits[v].date}, ${d.state.words()}")
+        add(mut o, "\"></div>")
+        if pictures > 1 {
+            add(mut o, "<p class=\"soft\">")
+            html(mut o, "Picture ${n + 1}: ${d.each[n]}")
+            add(mut o, "</p>")
+        }
+    }
+    add(mut o, "<figcaption>")
+    html(mut o, "${visits[v].date}: ${d.state.words()}")
+    if d.by == "person" {
+        add(mut o, "<br><span class=\"soft\">")
+        let who: str = if d.set_name == "" { "a person" } else { d.set_name.clone() }
+        let when: str = if d.set_date == "" { "" } else { " on ${d.set_date}" }
+        html(mut o, "Set by $who$when (reading: ${d.reading.words()})")
+        if d.note != "" { html(mut o, ". ${d.note}") }
+        add(mut o, "</span>")
+    } else if d.note != "" {
+        add(mut o, "<br><span class=\"soft\">")
+        html(mut o, d.note)
+        add(mut o, "</span>")
+    }
+    if d.said.len() == 2 {
+        for s in d.said {
+            add(mut o, "<br><span class=\"soft\">")
+            html(mut o, "${s.reader} said: ${said_words(s.state)}")
+            add(mut o, "</span>")
+        }
+    } else if d.read_once {
+        add(mut o, "<br><span class=\"soft\">")
+        let who: str = d.said[0].reader.clone()
+        html(mut o, if who == "by hand" { "Read once, by hand." } else { "Read once, by $who." })
+        add(mut o, "</span>")
+    }
+    add(mut o, "</figcaption></figure>")
+}
+
+/// Before and after of one cell.
+priv fn pair(mut o: std.bytes.Bytes, w: WallFile, visits: Vec<VisitResult>, i: u64) {
+    add(mut o, "<div class=\"pair\"><h4>")
+    html(mut o, place(w, visits[0].built.cells[i]))
+    add(mut o, "</h4>")
+    for v in 0..visits.len() {
+        photo(mut o, w, visits, v, i)
+    }
+    add(mut o, "</div>")
+}
+
+priv fn pairs_of(mut o: std.bytes.Bytes, w: WallFile, visits: Vec<VisitResult>, list: Vec<u64>) {
+    add(mut o, "<div class=\"pairs\">")
+    for i in list {
+        pair(mut o, w, visits, i)
+    }
+    add(mut o, "</div>")
+}
+
+priv fn floor_words(floor: u64) -> str {
+    if floor == 0 { return "Whole wall" }
+    "Floor $floor"
+}
+
+/// A hidden list of photos that a number opens.
+priv fn group(mut o: std.bytes.Bytes, w: WallFile, visits: Vec<VisitResult>, v: u64, anchor: str, title: str, list: Vec<u64>) {
+    if list.len() == 0 { return }
+    add(mut o, "<section class=\"group\" id=\"$anchor\"><h2>")
+    html(mut o, title)
+    add(mut o, "</h2><p><a href=\"#top\">Close and go back to the top</a></p><div class=\"pairs\">")
+    for i in list {
+        add(mut o, "<div class=\"pair\"><h4>")
+        html(mut o, place(w, visits[v].built.cells[i]))
+        add(mut o, "</h4>")
+        photo(mut o, w, visits, v, i)
+        add(mut o, "</div>")
+    }
+    add(mut o, "</div></section>")
+}
+
+priv fn state_line(mut o: std.bytes.Bytes, words: str, sets: Vec<(str, u64, u64)>) {
+    add(mut o, "<li>$words: ")
+    for k in 0..sets.len() {
+        let s = sets[k]
+        if k > 0 { add(mut o, " (before: ") }
+        number(mut o, s.1, "${s.0}-n")
+        add(mut o, " of ")
+        number(mut o, s.2, "${s.0}-seen")
+        add(mut o, " seen")
+        if k > 0 { add(mut o, ")") }
+    }
+    add(mut o, "</li>")
+}
+
+priv fn picks(t: Tally, k: u64) -> Vec<u64> {
+    if k == 0 {
+        t.open.clone()
+    } else if k == 1 {
+        t.window_in.clone()
+    } else if k == 2 {
+        t.insulated.clone()
+    } else {
+        t.clad.clone()
+    }
+}
+
+priv fn state_at(k: u64) -> State {
+    if k == 0 { .Open } else if k == 1 { .WindowIn } else if k == 2 { .Insulated } else { .Clad }
+}
+
+/// The counts of one floor or the whole wall, and the photo lists they open.
+priv fn floor_counts(mut o: std.bytes.Bytes, mut groups: std.bytes.Bytes, w: WallFile, visits: Vec<VisitResult>, floor: u64) {
+    let last = visits.len() - 1
+    let tallies: Vec<Tally> = []
+    for v in visits {
+        tallies.push(tally(w, v, floor))
+    }
+    add(mut o, "<h3>${floor_words(floor)}</h3><ul>")
+    for k in 0..4u64 {
+        let sets: Vec<(str, u64, u64)> = []
+        for back in 0..visits.len() {
+            let v = last - back
+            sets.push(("g$v-$floor-$k", picks(tallies[v], k).len(), tallies[v].seen.len()))
+        }
+        state_line(mut o, state_at(k).words(), sets)
+    }
+    for extra in 0..2u64 {
+        add(mut o, if extra == 0 { "<li>Can't see: " } else { "<li>Check this: " })
+        for back in 0..visits.len() {
+            let v = last - back
+            if back > 0 { add(mut o, " (before: ") }
+            let n = if extra == 0 { tallies[v].cant_see.len() } else { tallies[v].check.len() }
+            number(mut o, n, "g$v-$floor-x$extra")
+            if back > 0 { add(mut o, ")") }
+        }
+        add(mut o, "</li>")
+    }
+    add(mut o, "</ul>")
+    for v in 0..visits.len() {
+        let where_ = "${floor_words(floor)}, ${visits[v].date}"
+        for k in 0..4u64 {
+            let at = "g$v-$floor-$k"
+            group(mut groups, w, visits, v, "$at-n", "${state_at(k).words()}: $where_", picks(tallies[v], k))
+            group(mut groups, w, visits, v, "$at-seen", "All cells seen: $where_", tallies[v].seen)
+        }
+        group(mut groups, w, visits, v, "g$v-$floor-x0", "Can't see: $where_", tallies[v].cant_see)
+        group(mut groups, w, visits, v, "g$v-$floor-x1", "Check this: $where_", tallies[v].check)
+    }
+}
+
+priv fn planned_lines(mut o: std.bytes.Bytes, mut groups: std.bytes.Bytes, w: WallFile, visits: Vec<VisitResult>, record: ReportFile) {
+    if record.planned.len() == 0 { return }
+    let v = visits.len() - 1
+    add(mut o, "<h2>Planned dates</h2><p class=\"soft\">Dates entered in the wall file.</p><ul>")
+    for k in 0..record.planned.len() {
+        let p = record.planned[k]
+        let words = parse_state(p.state) ?? .Check
+        // One list per floor and step: the wall file names each pair once.
+        let at: str = "p-${p.floor}-${words.rank() ?? 0}"
+        add(mut o, "<li>")
+        html(mut o, "${floor_words(p.floor)}: ${words.words()} planned by ${p.date}. ")
+        if p.seen == 0 {
+            let none = tally(w, visits[v], p.floor)
+            add(mut o, if none.check.len() == 0 {
+                "Can't see any cell there on this visit."
+            } else if none.cant_see.len() == 0 {
+                "Every cell there is marked Check this on this visit."
+            } else {
+                "No cell there can be counted on this visit: each is Can't see or Check this."
+            })
+        } else {
+            add(mut o, "At that step or further: ")
+            number(mut o, p.reached, at)
+            add(mut o, " of ")
+            // The counts above already list every cell seen on this floor.
+            number(mut o, p.seen, "g$v-${p.floor}-0-seen")
+            add(mut o, " seen.")
+            if p.days_after > 0 {
+                add(mut o, " This visit, ")
+                html(mut o, visits[v].date)
+                add(mut o, ", is ${p.days_after} days after the planned date.")
+            }
+        }
+        add(mut o, "</li>")
+        let t = tally(w, visits[v], p.floor)
+        let reached: Vec<u64> = []
+        for i in t.seen {
+            if (visits[v].decisions[i].state.rank() ?? 0) >= (words.rank() ?? 0) { reached.push(i) }
+        }
+        group(mut groups, w, visits, v, at, "At the planned step: ${floor_words(p.floor)}", reached)
+    }
+    add(mut o, "</ul>")
+}
+
+/// One self-contained page: no scripts, no outside requests.
+pub const MAX_PAGE_BYTES: u64 = 150_000_000
+
+/// Empty when a page of this size is allowed, else why not.
+pub fn page_fits(bytes: u64) -> str {
+    if bytes <= MAX_PAGE_BYTES { return "" }
+    "the report page would be too large to open (${bytes / 1_000_000} MB, at most ${MAX_PAGE_BYTES / 1_000_000}): report fewer floors or bays at a time"
+}
+
+pub fn page(w: WallFile, visits: Vec<VisitResult>, record: ReportFile) -> Vec<u8> fails { Problem } {
+    let o = std.bytes.Bytes.new()
+    let groups = std.bytes.Bytes.new()
+    let last = visits.len() - 1
+    let two = visits.len() == 2
+    add(mut o, "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+    add(mut o, "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\"><title>")
+    html(mut o, record.wall)
+    add(mut o, "</title><style>")
+    add(mut o, STYLE)
+    for v in 0..visits.len() {
+        for i in 0..visits[v].built.cells.len() {
+            let c = visits[v].built.cells[i]
+            if c.reads.len() == 0 { style(mut o, "c$v-$i-0", c.best.thumb) }
+            for n in 0..c.reads.len() {
+                style(mut o, "c$v-$i-$n", c.reads[n].thumb)
+            }
+        }
+    }
+    add(mut o, "</style></head><body><main id=\"top\"><h1>")
+    html(mut o, record.wall)
+    add(mut o, "</h1><p>")
+    if two {
+        // Dates were checked as YYYY-MM-DD on the way in.
+        add(mut o, "Visit of <span class=\"date\">${visits[last].date}</span> compared with <span class=\"date\">${visits[0].date}</span>.")
+    } else {
+        html(mut o, "Visit of ${visits[0].date}. There is no earlier visit to compare with.")
+    }
+    add(mut o, "</p><p class=\"soft\">Floor 1 is the bottom row. Bay 1 is the left column. Counts are cells in a state out of the cells seen. A number opens the photos it counts. Only what a camera outside can see is reported.</p>")
+
+    let changed: Vec<u64> = []
+    let back: Vec<u64> = []
+    let unsure: Vec<u64> = []
+    let unknown: Vec<u64> = []
+    for i in 0..record.cells.len() {
+        let c = record.cells[i]
+        if c.after == "check" || c.before == "check" { unsure.push(i) }
+        if !two { continue }
+        if c.change == "changed" { changed.push(i) }
+        if c.change == "back" { back.push(i) }
+        if c.change == "unknown" { unknown.push(i) }
+    }
+    if two {
+        add(mut o, "<p>Of ")
+        number(mut o, record.cells.len(), "every")
+        add(mut o, " cells: ")
+        number(mut o, changed.len(), "changed")
+        add(mut o, " moved on, ")
+        number(mut o, back.len(), "back")
+        add(mut o, " look like a step backwards, ")
+        number(mut o, unknown.len(), "unknown")
+        add(mut o, " cannot be compared.</p>")
+    }
+    if back.len() > 0 {
+        add(mut o, "<h2 id=\"back\">For a person to check</h2><p class=\"flag\">These look like a step backwards. A person should check them.</p>")
+        pairs_of(mut o, w, visits, back)
+    }
+    if unsure.len() > 0 {
+        add(mut o, "<h2 id=\"check\">Check this</h2><p>The readings differ, or a cell has no reading yet.</p>")
+        pairs_of(mut o, w, visits, unsure)
+    }
+    if changed.len() > 0 {
+        add(mut o, "<h2 id=\"changed\">Changed</h2>")
+        pairs_of(mut o, w, visits, changed)
+    }
+
+    add(mut o, "<h2>Counts</h2>")
+    floor_counts(mut o, mut groups, w, visits, 0)
+    for k in 0..w.floors {
+        floor_counts(mut o, mut groups, w, visits, w.floors - k)
+    }
+    planned_lines(mut o, mut groups, w, visits, record)
+
+    add(mut o, "<h2>The wall on each date</h2><div class=\"pairs\">")
+    for v in 0..visits.len() {
+        add(mut o, "<figure><img alt=\"")
+        html(mut o, "The wall flattened from the ${visits[v].date} visit, with the grid of floors and bays")
+        add(mut o, "\" src=\"data:image/jpeg;base64,")
+        base64(mut o, visits[v].built.wall)
+        add(mut o, "\"><figcaption>")
+        let once: str = if visits[v].readers.len() == 1 { " One reader only: each cell was read once." } else { "" }
+        html(mut o, "${visits[v].date}. Readings: ${visits[v].reader}.$once")
+        add(mut o, "</figcaption></figure>")
+    }
+    add(mut o, "</div>")
+
+    if unknown.len() > 0 {
+        add(mut o, "<h2 id=\"unknown\">Cannot be compared</h2><p>Can't see or Check this on one of the two dates.</p>")
+        pairs_of(mut o, w, visits, unknown)
+    }
+    add(mut o, "<h2 id=\"every\">Every cell</h2>")
+    for row in 0..w.floors {
+        add(mut o, "<h3>Floor ${w.floors - row}</h3>")
+        let list: Vec<u64> = []
+        for col in 0..w.bays {
+            list.push(row * w.bays + col)
+        }
+        pairs_of(mut o, w, visits, list)
+    }
+    add(mut o, "<h2>How a cell is read</h2><p>A reader reports what it sees: whether the cell is hidden, its openings and the wall face. The state follows, in this order:</p><ul><li>Can't see: most of the cell is hidden or unreadable (netting, sheeting, crane, scaffold wrap, blur, glare, bad angle, outside the picture).</li><li>Open: any window or door opening in the cell has no window fitted.</li><li>Can't see: the reader is unsure about the openings or the wall face.</li><li>Clad: the outer wall face has its finish (panels, cladding, final render).</li><li>Insulated: the wall has insulation boards, membrane, mesh or base coat.</li><li>Window in: the wall is still bare structure.</li></ul><p>With two readers, both must say the same state, or the cell is Check this. A reading can be wrong. A person's correction wins and is shown with what the reading said.</p>")
+    if record.credit != "" {
+        add(mut o, "<footer><p>")
+        html(mut o, record.credit)
+        add(mut o, "</p></footer>")
+    }
+    o.push_bytes(groups.view_of())
+    add(mut o, "</main></body></html>\n")
+    let why = page_fits(o.len())
+    if why != "" { fail Problem { text: move why } }
+    o.into_vec()
+}

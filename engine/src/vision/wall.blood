@@ -1,0 +1,193 @@
+namespace siteflights.vision
+
+/// Floors and bays as boundaries across the flattened wall, each running 0 to 1.
+pub struct Grid {
+    cols: Vec<f64>,
+    rows: Vec<f64>,
+}
+
+pub const MAX_CELLS_A_SIDE: u64 = 100
+pub const MAX_FLAT_SIDE: u64 = 4000
+
+pub fn Grid.even(floors: u64, bays: u64) -> Grid fails { VisionError } {
+    if floors == 0 || bays == 0 || floors > MAX_CELLS_A_SIDE || bays > MAX_CELLS_A_SIDE { fail .BadGrid }
+    let cols: Vec<f64> = []
+    for i in 0..bays + 1 {
+        cols.push(i.to_f64() / bays.to_f64())
+    }
+    let rows: Vec<f64> = []
+    for i in 0..floors + 1 {
+        rows.push(i.to_f64() / floors.to_f64())
+    }
+    Grid { cols: move cols, rows: move rows }
+}
+
+/// Checks boundaries given by a person or a file.
+pub fn Grid.new(move cols: Vec<f64>, move rows: Vec<f64>) -> Grid fails { VisionError } {
+    check_edges(cols)?
+    check_edges(rows)?
+    Grid { cols: move cols, rows: move rows }
+}
+
+priv fn check_edges(e: Vec<f64>) fails { VisionError } {
+    if e.len() < 2 || e.len() > MAX_CELLS_A_SIDE + 1 { fail .BadGrid }
+    if e[0] != 0.0 || e[e.len() - 1] != 1.0 { fail .BadGrid }
+    for i in 1..e.len() {
+        if !(e[i] > e[i - 1]) { fail .BadGrid }
+    }
+}
+
+pub fn Grid.floors(g: Grid) -> u64 { g.rows.len() - 1 }
+pub fn Grid.bays(g: Grid) -> u64 { g.cols.len() - 1 }
+
+/// Pixel rectangle of one cell on a flat wall of `w` x `h`. Row 0 is the top.
+@derive(Copy)
+pub struct CellRect { x: u64, y: u64, w: u64, h: u64 }
+
+pub fn Grid.cell(g: Grid, row: u64, col: u64, w: u64, h: u64) -> CellRect
+requires row < g.floors() && col < g.bays() {
+    let x0 = (g.cols[col] * w.to_f64() + 0.5).to_u64()
+    let x1 = (g.cols[col + 1] * w.to_f64() + 0.5).to_u64()
+    let y0 = (g.rows[row] * h.to_f64() + 0.5).to_u64()
+    let y1 = (g.rows[row + 1] * h.to_f64() + 0.5).to_u64()
+    CellRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+pub struct Flat {
+    picture: Picture,
+    /// 1 where the flat pixel fell inside the source frame, 0 where it did not.
+    seen: Vec<u8>,
+}
+
+/// Warps the wall outlined by `corners` in `src` onto a `w` x `h` rectangle.
+/// Pixels that fall outside the frame are magenta and marked unseen.
+pub fn flatten(src: Picture, corners: Quad, w: u64, h: u64) -> Flat fails { VisionError } {
+    if w < MIN_SIDE || h < MIN_SIDE || w > MAX_FLAT_SIDE || h > MAX_FLAT_SIDE { fail .TooLarge }
+    let .Some(map) = quad_to_quad(Quad.rect(w.to_f64(), h.to_f64()), corners) else { fail .BadQuad }
+    let out = Picture.blank(w, h)
+    let seen: Vec<u8> = Vec.filled(w * h, 0u8)
+    let max_x = (src.w - 1).to_f64()
+    let max_y = (src.h - 1).to_f64()
+    for y in 0..h {
+        for x in 0..w {
+            let at = y * w + x
+            let p = map.apply(Pt { x: x.to_f64() + 0.5, y: y.to_f64() + 0.5 })
+            if p is .Some(q) && q.x >= 0.0 && q.y >= 0.0 && q.x <= max_x && q.y <= max_y {
+                seen[at] = 1u8
+                let x0 = std.num.min(q.x.to_u64(), src.w - 2)
+                let y0 = std.num.min(q.y.to_u64(), src.h - 2)
+                let fx = q.x - x0.to_f64()
+                let fy = q.y - y0.to_f64()
+                let s = (y0 * src.w + x0) * 4
+                let row = src.w * 4
+                for c in 0..3u64 {
+                    let a = src.px[s + c].to_f64()
+                    let b = src.px[s + 4 + c].to_f64()
+                    let cc = src.px[s + row + c].to_f64()
+                    let d = src.px[s + row + 4 + c].to_f64()
+                    let v = (a * (1.0 - fx) + b * fx) * (1.0 - fy) + (cc * (1.0 - fx) + d * fx) * fy
+                    out.px[at * 4 + c] = (v + 0.5).to_u8()
+                }
+            } else {
+                out.px[at * 4] = 255u8
+                out.px[at * 4 + 1] = 0u8
+                out.px[at * 4 + 2] = 255u8
+            }
+        }
+    }
+    Flat { picture: move out, seen: move seen }
+}
+
+pub struct Cell {
+    row: u64,
+    col: u64,
+    picture: Picture,
+    /// Share of the cell the frame actually showed.
+    seen: f64,
+}
+
+pub fn crop_cell(flat: Flat, grid: Grid, row: u64, col: u64) -> Cell fails { VisionError } {
+    if row >= grid.floors() || col >= grid.bays() { fail .BadGrid }
+    let r = grid.cell(row, col, flat.picture.w, flat.picture.h)
+    if r.w == 0 || r.h == 0 { fail .BadGrid }
+    let out = Picture.blank(r.w, r.h)
+    let seen: u64 = 0
+    for y in 0..r.h {
+        for x in 0..r.w {
+            let at = (r.y + y) * flat.picture.w + r.x + x
+            out.set(x, y, flat.picture.px[at * 4], flat.picture.px[at * 4 + 1], flat.picture.px[at * 4 + 2])
+            seen = seen + flat.seen[at].to_u64()
+        }
+    }
+    Cell { row, col, picture: move out, seen: seen.to_f64() / (r.w * r.h).to_f64() }
+}
+
+/// A copy of the flat wall with the grid lines drawn on it.
+pub fn draw_grid(p: Picture, grid: Grid) -> Picture {
+    let out = Picture { w: p.w, h: p.h, px: p.px.clone() }
+    for edge in grid.cols {
+        let x = std.num.min((edge * p.w.to_f64()).to_u64(), p.w - 2)
+        for y in 0..p.h {
+            out.set(x, y, 255u8, 230u8, 0u8)
+            out.set(x + 1, y, 255u8, 230u8, 0u8)
+        }
+    }
+    for edge in grid.rows {
+        let y = std.num.min((edge * p.h.to_f64()).to_u64(), p.h - 2)
+        for x in 0..p.w {
+            out.set(x, y, 255u8, 230u8, 0u8)
+            out.set(x, y + 1, 255u8, 230u8, 0u8)
+        }
+    }
+    out
+}
+
+/// 3 x 5 digits, one bit a dot, top row first.
+priv const DIGITS: [u64; 10] = [31599, 11415, 29671, 29647, 23497, 31183, 31215, 29257, 31727, 31695]
+
+/// `n` in yellow on a black plate with its top left corner at (x, y).
+priv fn put_number(mut p: Picture, n: u64, x: u64, y: u64, dot: u64) {
+    let digits: Vec<u64> = []
+    let left = n
+    loop {
+        digits.push(left % 10)
+        left = left / 10
+        if left == 0 { break }
+    }
+    let w = (digits.len() * 4 + 1) * dot
+    for j in 0..7 * dot {
+        for i in 0..w {
+            p.set(x + i, y + j, 0u8, 0u8, 0u8)
+        }
+    }
+    for k in 0..digits.len() {
+        let shape = DIGITS[digits[digits.len() - 1 - k]]
+        for bit in 0..15u64 {
+            if (shape >> (14 - bit)) & 1 == 0 { continue }
+            for j in 0..dot {
+                for i in 0..dot {
+                    p.set(x + (k * 4 + 1 + bit % 3) * dot + i, y + (1 + bit / 3) * dot + j, 255u8, 230u8, 0u8)
+                }
+            }
+        }
+    }
+}
+
+/// Writes floor numbers down the left edge (1 at the bottom) and bay numbers
+/// along the bottom edge (1 at the left), as reports and corrections count them.
+pub fn number_grid(move p: Picture, grid: Grid) -> Picture {
+    let side = std.num.min(p.w / grid.bays(), p.h / grid.floors())
+    let dot = std.num.clamp(side / 40, 1, 8)
+    for row in 0..grid.floors() {
+        let cell = grid.cell(row, 0, p.w, p.h)
+        let middle = cell.y + cell.h / 2
+        put_number(mut p, grid.floors() - row, 3, if middle > 3 * dot { middle - 3 * dot } else { 0 }, dot)
+    }
+    for col in 0..grid.bays() {
+        let cell = grid.cell(grid.floors() - 1, col, p.w, p.h)
+        let middle = cell.x + cell.w / 2
+        let y = if p.h > 7 * dot + 3 { p.h - 7 * dot - 3 } else { 0 }
+        put_number(mut p, col + 1, if middle > 5 * dot { middle - 5 * dot } else { 0 }, y, dot)
+    }
+    p
+}

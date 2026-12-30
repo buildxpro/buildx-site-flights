@@ -1,0 +1,243 @@
+
+== dev (n=32)
+run1        right 14/32 (43.8%)    cant_see found none labelled; false cant_see 6/32 (18.8%)
+run2        right 15/32 (46.9%)    cant_see found none labelled; false cant_see 4/32 (12.5%)
+run3        right 16/32 (50.0%)    cant_see found none labelled; false cant_see 2/32 (6.2%)
+pixel-rule  right 31/32 (96.9%)    cant_see found none labelled; false cant_see 0/32 (0.0%)
+majority    right 16/32 (50.0%)    cant_see found none labelled; false cant_see 0/32 (0.0%)
+all runs same: 23/32 (71.9%)
+
+== held-out (n=96)
+run1        right 60/96 (62.5%)    cant_see found 14/15 (93.3%); false cant_see 14/81 (17.3%)
+run2        right 60/96 (62.5%)    cant_see found 14/15 (93.3%); false cant_see 18/81 (22.2%)
+run3        right 51/96 (53.1%)    cant_see found 10/15 (66.7%); false cant_see 14/81 (17.3%)
+pixel-rule  right 26/96 (27.1%)    cant_see found 0/15 (0.0%); false cant_see 0/81 (0.0%)
+majority    right 24/96 (25.0%)    cant_see found 0/15 (0.0%); false cant_see 0/81 (0.0%)
+all runs same: 58/96 (60.4%)
+
+== wall end-block (n=32)
+run1        right 14/32 (43.8%)    cant_see found none labelled; false cant_see 6/32 (18.8%)
+run2        right 15/32 (46.9%)    cant_see found none labelled; false cant_see 4/32 (12.5%)
+run3        right 16/32 (50.0%)    cant_see found none labelled; false cant_see 2/32 (6.2%)
+pixel-rule  right 31/32 (96.9%)    cant_see found none labelled; false cant_see 0/32 (0.0%)
+majority    right 16/32 (50.0%)    cant_see found none labelled; false cant_see 0/32 (0.0%)
+all runs same: 23/32 (71.9%)
+
+== wall netted (n=12)
+run1        right 10/12 (83.3%)    cant_see found 7/7 (100.0%); false cant_see 0/5 (0.0%)
+run2        right 9/12 (75.0%)     cant_see found 7/7 (100.0%); false cant_see 1/5 (20.0%)
+run3        right 8/12 (66.7%)     cant_see found 5/7 (71.4%); false cant_see 0/5 (0.0%)
+pixel-rule  right 3/12 (25.0%)     cant_see found 0/7 (0.0%); false cant_see 0/5 (0.0%)
+majority    right 0/12 (0.0%)      cant_see found 0/7 (0.0%); false cant_see 0/5 (0.0%)
+all runs same: 6/12 (50.0%)
+
+== wall tower (n=36)
+run1        right 15/36 (41.7%)    cant_see found 6/6 (100.0%); false cant_see 11/30 (36.7%)
+run2        right 17/36 (47.2%)    cant_see found 6/6 (100.0%); false cant_see 12/30 (40.0%)
+run3        right 11/36 (30.6%)    cant_see found 5/6 (83.3%); false cant_see 8/30 (26.7%)
+pixel-rule  right 0/36 (0.0%)      cant_see found 0/6 (0.0%); false cant_see 0/30 (0.0%)
+majority    right 0/36 (0.0%)      cant_see found 0/6 (0.0%); false cant_see 0/30 (0.0%)
+all runs same: 19/36 (52.8%)
+
+== wall towerside (n=12)
+run1        right 3/12 (25.0%)     cant_see found 1/2 (50.0%); false cant_see 3/10 (30.0%)
+run2        right 3/12 (25.0%)     cant_see found 1/2 (50.0%); false cant_see 4/10 (40.0%)
+run3        right 2/12 (16.7%)     cant_see found 0/2 (0.0%); false cant_see 4/10 (40.0%)
+pixel-rule  right 0/12 (0.0%)      cant_see found 0/2 (0.0%); false cant_see 0/10 (0.0%)
+majority    right 0/12 (0.0%)      cant_see found 0/2 (0.0%); false cant_see 0/10 (0.0%)
+all runs same: 2/12 (16.7%)
+
+== wall wide (n=36)
+run1        right 32/36 (88.9%)    cant_see found none labelled; false cant_see 0/36 (0.0%)
+run2        right 31/36 (86.1%)    cant_see found none labelled; false cant_see 1/36 (2.8%)
+run3        right 30/36 (83.3%)    cant_see found none labelled; false cant_see 2/36 (5.6%)
+pixel-rule  right 23/36 (63.9%)    cant_see found none labelled; false cant_see 0/36 (0.0%)
+majority    right 24/36 (66.7%)    cant_see found none labelled; false cant_see 0/36 (0.0%)
+all runs same: 31/36 (86.1%)
+
+== visit end-block july (n=8)
+run1        right 1/8 (12.5%)      cant_see found none labelled; false cant_see 0/8 (0.0%)
+run2        right 1/8 (12.5%)      cant_see found none labelled; false cant_see 0/8 (0.0%)
+run3        right 0/8 (0.0%)       cant_see found none labelled; false cant_see 0/8 (0.0%)
+pixel-rule  right 8/8 (100.0%)     cant_see found none labelled; false cant_see 0/8 (0.0%)
+majority    right 0/8 (0.0%)       cant_see found none labelled; false cant_see 0/8 (0.0%)
+all runs same: 7/8 (87.5%)
+
+== visit end-block june (n=8)
+run1        right 2/8 (25.0%)      cant_see found none labelled; false cant_see 2/8 (25.0%)
+run2        right 2/8 (25.0%)      cant_see found none labelled; false cant_see 0/8 (0.0%)
+run3        right 2/8 (25.0%)      cant_see found none labelled; false cant_see 0/8 (0.0%)
+pixel-rule  right 8/8 (100.0%)     cant_see found none labelled; false cant_see 0/8 (0.0%)
+majority    right 0/8 (0.0%)       cant_see found none labelled; false cant_see 0/8 (0.0%)
+all runs same: 6/8 (75.0%)
+
+== visit end-block november (n=8)
+run1        right 5/8 (62.5%)      cant_see found none labelled; false cant_see 2/8 (25.0%)
+run2        right 6/8 (75.0%)      cant_see found none labelled; false cant_see 2/8 (25.0%)
+run3        right 7/8 (87.5%)      cant_see found none labelled; false cant_see 1/8 (12.5%)
+pixel-rule  right 8/8 (100.0%)     cant_see found none labelled; false cant_see 0/8 (0.0%)
+majority    right 8/8 (100.0%)     cant_see found none labelled; false cant_see 0/8 (0.0%)
+all runs same: 4/8 (50.0%)
+
+== visit end-block september (n=8)
+run1        right 6/8 (75.0%)      cant_see found none labelled; false cant_see 2/8 (25.0%)
+run2        right 6/8 (75.0%)      cant_see found none labelled; false cant_see 2/8 (25.0%)
+run3        right 7/8 (87.5%)      cant_see found none labelled; false cant_see 1/8 (12.5%)
+pixel-rule  right 7/8 (87.5%)      cant_see found none labelled; false cant_see 0/8 (0.0%)
+majority    right 8/8 (100.0%)     cant_see found none labelled; false cant_see 0/8 (0.0%)
+all runs same: 6/8 (75.0%)
+
+== visit netted july (n=12)
+run1        right 10/12 (83.3%)    cant_see found 7/7 (100.0%); false cant_see 0/5 (0.0%)
+run2        right 9/12 (75.0%)     cant_see found 7/7 (100.0%); false cant_see 1/5 (20.0%)
+run3        right 8/12 (66.7%)     cant_see found 5/7 (71.4%); false cant_see 0/5 (0.0%)
+pixel-rule  right 3/12 (25.0%)     cant_see found 0/7 (0.0%); false cant_see 0/5 (0.0%)
+majority    right 0/12 (0.0%)      cant_see found 0/7 (0.0%); false cant_see 0/5 (0.0%)
+all runs same: 6/12 (50.0%)
+
+== visit tower july (n=12)
+run1        right 10/12 (83.3%)    cant_see found 4/4 (100.0%); false cant_see 0/8 (0.0%)
+run2        right 8/12 (66.7%)     cant_see found 4/4 (100.0%); false cant_see 2/8 (25.0%)
+run3        right 5/12 (41.7%)     cant_see found 3/4 (75.0%); false cant_see 0/8 (0.0%)
+pixel-rule  right 0/12 (0.0%)      cant_see found 0/4 (0.0%); false cant_see 0/8 (0.0%)
+majority    right 0/12 (0.0%)      cant_see found 0/4 (0.0%); false cant_see 0/8 (0.0%)
+all runs same: 6/12 (50.0%)
+
+== visit tower november (n=12)
+run1        right 2/12 (16.7%)     cant_see found 2/2 (100.0%); false cant_see 7/10 (70.0%)
+run2        right 4/12 (33.3%)     cant_see found 2/2 (100.0%); false cant_see 6/10 (60.0%)
+run3        right 2/12 (16.7%)     cant_see found 2/2 (100.0%); false cant_see 4/10 (40.0%)
+pixel-rule  right 0/12 (0.0%)      cant_see found 0/2 (0.0%); false cant_see 0/10 (0.0%)
+majority    right 0/12 (0.0%)      cant_see found 0/2 (0.0%); false cant_see 0/10 (0.0%)
+all runs same: 5/12 (41.7%)
+
+== visit tower september (n=12)
+run1        right 3/12 (25.0%)     cant_see found none labelled; false cant_see 4/12 (33.3%)
+run2        right 5/12 (41.7%)     cant_see found none labelled; false cant_see 4/12 (33.3%)
+run3        right 4/12 (33.3%)     cant_see found none labelled; false cant_see 4/12 (33.3%)
+pixel-rule  right 0/12 (0.0%)      cant_see found none labelled; false cant_see 0/12 (0.0%)
+majority    right 0/12 (0.0%)      cant_see found none labelled; false cant_see 0/12 (0.0%)
+all runs same: 8/12 (66.7%)
+
+== visit towerside september (n=12)
+run1        right 3/12 (25.0%)     cant_see found 1/2 (50.0%); false cant_see 3/10 (30.0%)
+run2        right 3/12 (25.0%)     cant_see found 1/2 (50.0%); false cant_see 4/10 (40.0%)
+run3        right 2/12 (16.7%)     cant_see found 0/2 (0.0%); false cant_see 4/10 (40.0%)
+pixel-rule  right 0/12 (0.0%)      cant_see found 0/2 (0.0%); false cant_see 0/10 (0.0%)
+majority    right 0/12 (0.0%)      cant_see found 0/2 (0.0%); false cant_see 0/10 (0.0%)
+all runs same: 2/12 (16.7%)
+
+== visit wide june (n=12)
+run1        right 8/12 (66.7%)     cant_see found none labelled; false cant_see 0/12 (0.0%)
+run2        right 8/12 (66.7%)     cant_see found none labelled; false cant_see 1/12 (8.3%)
+run3        right 6/12 (50.0%)     cant_see found none labelled; false cant_see 2/12 (16.7%)
+pixel-rule  right 3/12 (25.0%)     cant_see found none labelled; false cant_see 0/12 (0.0%)
+majority    right 0/12 (0.0%)      cant_see found none labelled; false cant_see 0/12 (0.0%)
+all runs same: 8/12 (66.7%)
+
+== visit wide november (n=12)
+run1        right 12/12 (100.0%)   cant_see found none labelled; false cant_see 0/12 (0.0%)
+run2        right 12/12 (100.0%)   cant_see found none labelled; false cant_see 0/12 (0.0%)
+run3        right 12/12 (100.0%)   cant_see found none labelled; false cant_see 0/12 (0.0%)
+pixel-rule  right 12/12 (100.0%)   cant_see found none labelled; false cant_see 0/12 (0.0%)
+majority    right 12/12 (100.0%)   cant_see found none labelled; false cant_see 0/12 (0.0%)
+all runs same: 12/12 (100.0%)
+
+== visit wide september (n=12)
+run1        right 12/12 (100.0%)   cant_see found none labelled; false cant_see 0/12 (0.0%)
+run2        right 11/12 (91.7%)    cant_see found none labelled; false cant_see 0/12 (0.0%)
+run3        right 12/12 (100.0%)   cant_see found none labelled; false cant_see 0/12 (0.0%)
+pixel-rule  right 8/12 (66.7%)     cant_see found none labelled; false cant_see 0/12 (0.0%)
+majority    right 12/12 (100.0%)   cant_see found none labelled; false cant_see 0/12 (0.0%)
+all runs same: 11/12 (91.7%)
+
+== all (n=128)
+run1        right 74/128 (57.8%)   cant_see found 14/15 (93.3%); false cant_see 20/113 (17.7%)
+run2        right 75/128 (58.6%)   cant_see found 14/15 (93.3%); false cant_see 22/113 (19.5%)
+run3        right 67/128 (52.3%)   cant_see found 10/15 (66.7%); false cant_see 16/113 (14.2%)
+pixel-rule  right 57/128 (44.5%)   cant_see found 0/15 (0.0%); false cant_see 0/113 (0.0%)
+majority    right 40/128 (31.2%)   cant_see found 0/15 (0.0%); false cant_see 0/113 (0.0%)
+all runs same: 81/128 (63.3%)
+
+run1, dev: rows labelled, columns said
+                open window_in      clad   covered  cant_see no_answer
+open               2         0         2         0         2         0
+window_in          0         1         9         0         0         0
+clad               0         0        11         1         4         0
+covered            0         0         0         0         0         0
+cant_see           0         0         0         0         0         0
+
+run2, dev: rows labelled, columns said
+                open window_in      clad   covered  cant_see no_answer
+open               2         1         3         0         0         0
+window_in          0         1         9         0         0         0
+clad               0         0        12         0         4         0
+covered            0         0         0         0         0         0
+cant_see           0         0         0         0         0         0
+
+run3, dev: rows labelled, columns said
+                open window_in      clad   covered  cant_see no_answer
+open               2         1         3         0         0         0
+window_in          0         0        10         0         0         0
+clad               0         0        14         0         2         0
+covered            0         0         0         0         0         0
+cant_see           0         0         0         0         0         0
+
+pixel-rule, dev: rows labelled, columns said
+                open window_in      clad   covered  cant_see no_answer
+open               6         0         0         0         0         0
+window_in          0        10         0         0         0         0
+clad               1         0        15         0         0         0
+covered            0         0         0         0         0         0
+cant_see           0         0         0         0         0         0
+
+majority, dev: rows labelled, columns said
+                open window_in      clad   covered  cant_see no_answer
+open               0         0         6         0         0         0
+window_in          0         0        10         0         0         0
+clad               0         0        16         0         0         0
+covered            0         0         0         0         0         0
+cant_see           0         0         0         0         0         0
+
+run1, held-out: rows labelled, columns said
+                open window_in      clad   covered  cant_see no_answer
+open              18         1         9         2         5         0
+window_in          0         3         5         0         0         0
+clad               0         0        24         0         0         0
+covered            0         0         4         1         9         0
+cant_see           0         0         0         1        14         0
+
+run2, held-out: rows labelled, columns said
+                open window_in      clad   covered  cant_see no_answer
+open              18         1         8         0         8         0
+window_in          0         3         4         0         1         0
+clad               0         0        23         1         0         0
+covered            0         0         3         2         9         0
+cant_see           0         0         1         0        14         0
+
+run3, held-out: rows labelled, columns said
+                open window_in      clad   covered  cant_see no_answer
+open              13         0        14         1         7         0
+window_in          0         3         5         0         0         0
+clad               0         0        24         0         0         0
+covered            2         0         4         1         7         0
+cant_see           1         0         2         2        10         0
+
+pixel-rule, held-out: rows labelled, columns said
+                open window_in      clad   covered  cant_see no_answer
+open               1        22        12         0         0         0
+window_in          0         5         3         0         0         0
+clad               1         3        20         0         0         0
+covered            0         8         6         0         0         0
+cant_see           0         7         8         0         0         0
+
+majority, held-out: rows labelled, columns said
+                open window_in      clad   covered  cant_see no_answer
+open               0         0        35         0         0         0
+window_in          0         0         8         0         0         0
+clad               0         0        24         0         0         0
+covered            0         0        14         0         0         0
+cant_see           0         0        15         0         0         0
+
+pixel rule: (3, 0.18645, (0, 0.47545, 'clad', 'window_in'), (2, 0.007949999999999999, 'open', 'window_in')) | majority: clad
+pixel rule on dev, leave one month out: 0/32 (0.0%)

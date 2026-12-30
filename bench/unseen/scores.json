@@ -1,0 +1,1599 @@
+{
+ "hard_labels": 36,
+ "labels": 136,
+ "luna_same_in_all_runs": [
+  103,
+  136
+ ],
+ "methods": {
+  "argon run 1": {
+   "Graz (new pilot)": {
+    "answered": 18,
+    "cant_see": {
+     "false": 0,
+     "hit": 3,
+     "labelled": 3,
+     "said": 3,
+     "said_instead_a_state": 0
+    },
+    "cells": 18,
+    "per_state": {
+     "cant_see": {
+      "answered": 3,
+      "labelled": 3,
+      "right": 3
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 6,
+      "labelled": 6,
+      "right": 6
+     },
+     "window_in": {
+      "answered": 9,
+      "labelled": 9,
+      "right": 9
+     }
+    },
+    "right": 18,
+    "wrong": {}
+   },
+   "Rzeszow (same series, new months)": {
+    "answered": 36,
+    "cant_see": {
+     "false": 0,
+     "hit": 0,
+     "labelled": 0,
+     "said": 0,
+     "said_instead_a_state": 0
+    },
+    "cells": 36,
+    "per_state": {
+     "cant_see": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 36,
+      "labelled": 36,
+      "right": 36
+     },
+     "window_in": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     }
+    },
+    "right": 36,
+    "wrong": {}
+   },
+   "Stainz (new pilot)": {
+    "answered": 82,
+    "cant_see": {
+     "false": 1,
+     "hit": 2,
+     "labelled": 8,
+     "said": 3,
+     "said_instead_a_state": 6
+    },
+    "cells": 82,
+    "per_state": {
+     "cant_see": {
+      "answered": 8,
+      "labelled": 8,
+      "right": 2
+     },
+     "clad": {
+      "answered": 55,
+      "labelled": 55,
+      "right": 53
+     },
+     "insulated": {
+      "answered": 5,
+      "labelled": 5,
+      "right": 0
+     },
+     "open": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "window_in": {
+      "answered": 12,
+      "labelled": 12,
+      "right": 12
+     }
+    },
+    "right": 69,
+    "wrong": {
+     "cant_see read as clad": 4,
+     "cant_see read as open": 1,
+     "cant_see read as window_in": 1,
+     "clad read as cant_see": 1,
+     "clad read as open": 1,
+     "insulated read as clad": 5
+    }
+   },
+   "all": {
+    "answered": 136,
+    "cant_see": {
+     "false": 1,
+     "hit": 5,
+     "labelled": 11,
+     "said": 6,
+     "said_instead_a_state": 6
+    },
+    "cells": 136,
+    "per_state": {
+     "cant_see": {
+      "answered": 11,
+      "labelled": 11,
+      "right": 5
+     },
+     "clad": {
+      "answered": 55,
+      "labelled": 55,
+      "right": 53
+     },
+     "insulated": {
+      "answered": 5,
+      "labelled": 5,
+      "right": 0
+     },
+     "open": {
+      "answered": 44,
+      "labelled": 44,
+      "right": 44
+     },
+     "window_in": {
+      "answered": 21,
+      "labelled": 21,
+      "right": 21
+     }
+    },
+    "right": 123,
+    "wrong": {
+     "cant_see read as clad": 4,
+     "cant_see read as open": 1,
+     "cant_see read as window_in": 1,
+     "clad read as cant_see": 1,
+     "clad read as open": 1,
+     "insulated read as clad": 5
+    }
+   },
+   "sure labels only": {
+    "answered": 100,
+    "cant_see": {
+     "false": 0,
+     "hit": 2,
+     "labelled": 2,
+     "said": 2,
+     "said_instead_a_state": 0
+    },
+    "cells": 100,
+    "per_state": {
+     "cant_see": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "clad": {
+      "answered": 42,
+      "labelled": 42,
+      "right": 42
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 42,
+      "labelled": 42,
+      "right": 42
+     },
+     "window_in": {
+      "answered": 14,
+      "labelled": 14,
+      "right": 14
+     }
+    },
+    "right": 100,
+    "wrong": {}
+   }
+  },
+  "luna run 1": {
+   "Graz (new pilot)": {
+    "answered": 18,
+    "cant_see": {
+     "false": 0,
+     "hit": 1,
+     "labelled": 3,
+     "said": 1,
+     "said_instead_a_state": 2
+    },
+    "cells": 18,
+    "per_state": {
+     "cant_see": {
+      "answered": 3,
+      "labelled": 3,
+      "right": 1
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 6,
+      "labelled": 6,
+      "right": 6
+     },
+     "window_in": {
+      "answered": 9,
+      "labelled": 9,
+      "right": 7
+     }
+    },
+    "right": 14,
+    "wrong": {
+     "cant_see read as open": 1,
+     "cant_see read as window_in": 1,
+     "window_in read as open": 2
+    }
+   },
+   "Rzeszow (same series, new months)": {
+    "answered": 36,
+    "cant_see": {
+     "false": 0,
+     "hit": 0,
+     "labelled": 0,
+     "said": 0,
+     "said_instead_a_state": 0
+    },
+    "cells": 36,
+    "per_state": {
+     "cant_see": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 36,
+      "labelled": 36,
+      "right": 32
+     },
+     "window_in": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     }
+    },
+    "right": 32,
+    "wrong": {
+     "open read as window_in": 4
+    }
+   },
+   "Stainz (new pilot)": {
+    "answered": 82,
+    "cant_see": {
+     "false": 2,
+     "hit": 1,
+     "labelled": 8,
+     "said": 3,
+     "said_instead_a_state": 7
+    },
+    "cells": 82,
+    "per_state": {
+     "cant_see": {
+      "answered": 8,
+      "labelled": 8,
+      "right": 1
+     },
+     "clad": {
+      "answered": 55,
+      "labelled": 55,
+      "right": 38
+     },
+     "insulated": {
+      "answered": 5,
+      "labelled": 5,
+      "right": 3
+     },
+     "open": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "window_in": {
+      "answered": 12,
+      "labelled": 12,
+      "right": 4
+     }
+    },
+    "right": 48,
+    "wrong": {
+     "cant_see read as clad": 6,
+     "cant_see read as insulated": 1,
+     "clad read as cant_see": 1,
+     "clad read as open": 16,
+     "insulated read as cant_see": 1,
+     "insulated read as clad": 1,
+     "window_in read as clad": 3,
+     "window_in read as open": 5
+    }
+   },
+   "all": {
+    "answered": 136,
+    "cant_see": {
+     "false": 2,
+     "hit": 2,
+     "labelled": 11,
+     "said": 4,
+     "said_instead_a_state": 9
+    },
+    "cells": 136,
+    "per_state": {
+     "cant_see": {
+      "answered": 11,
+      "labelled": 11,
+      "right": 2
+     },
+     "clad": {
+      "answered": 55,
+      "labelled": 55,
+      "right": 38
+     },
+     "insulated": {
+      "answered": 5,
+      "labelled": 5,
+      "right": 3
+     },
+     "open": {
+      "answered": 44,
+      "labelled": 44,
+      "right": 40
+     },
+     "window_in": {
+      "answered": 21,
+      "labelled": 21,
+      "right": 11
+     }
+    },
+    "right": 94,
+    "wrong": {
+     "cant_see read as clad": 6,
+     "cant_see read as insulated": 1,
+     "cant_see read as open": 1,
+     "cant_see read as window_in": 1,
+     "clad read as cant_see": 1,
+     "clad read as open": 16,
+     "insulated read as cant_see": 1,
+     "insulated read as clad": 1,
+     "open read as window_in": 4,
+     "window_in read as clad": 3,
+     "window_in read as open": 7
+    }
+   },
+   "sure labels only": {
+    "answered": 100,
+    "cant_see": {
+     "false": 1,
+     "hit": 1,
+     "labelled": 2,
+     "said": 2,
+     "said_instead_a_state": 1
+    },
+    "cells": 100,
+    "per_state": {
+     "cant_see": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 1
+     },
+     "clad": {
+      "answered": 42,
+      "labelled": 42,
+      "right": 30
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 42,
+      "labelled": 42,
+      "right": 38
+     },
+     "window_in": {
+      "answered": 14,
+      "labelled": 14,
+      "right": 8
+     }
+    },
+    "right": 77,
+    "wrong": {
+     "cant_see read as open": 1,
+     "clad read as cant_see": 1,
+     "clad read as open": 11,
+     "open read as window_in": 4,
+     "window_in read as clad": 3,
+     "window_in read as open": 3
+    }
+   }
+  },
+  "luna run 2": {
+   "Graz (new pilot)": {
+    "answered": 18,
+    "cant_see": {
+     "false": 0,
+     "hit": 2,
+     "labelled": 3,
+     "said": 2,
+     "said_instead_a_state": 1
+    },
+    "cells": 18,
+    "per_state": {
+     "cant_see": {
+      "answered": 3,
+      "labelled": 3,
+      "right": 2
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 6,
+      "labelled": 6,
+      "right": 6
+     },
+     "window_in": {
+      "answered": 9,
+      "labelled": 9,
+      "right": 7
+     }
+    },
+    "right": 15,
+    "wrong": {
+     "cant_see read as window_in": 1,
+     "window_in read as open": 2
+    }
+   },
+   "Rzeszow (same series, new months)": {
+    "answered": 36,
+    "cant_see": {
+     "false": 0,
+     "hit": 0,
+     "labelled": 0,
+     "said": 0,
+     "said_instead_a_state": 0
+    },
+    "cells": 36,
+    "per_state": {
+     "cant_see": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 36,
+      "labelled": 36,
+      "right": 33
+     },
+     "window_in": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     }
+    },
+    "right": 33,
+    "wrong": {
+     "open read as window_in": 3
+    }
+   },
+   "Stainz (new pilot)": {
+    "answered": 82,
+    "cant_see": {
+     "false": 2,
+     "hit": 2,
+     "labelled": 8,
+     "said": 4,
+     "said_instead_a_state": 6
+    },
+    "cells": 82,
+    "per_state": {
+     "cant_see": {
+      "answered": 8,
+      "labelled": 8,
+      "right": 2
+     },
+     "clad": {
+      "answered": 55,
+      "labelled": 55,
+      "right": 37
+     },
+     "insulated": {
+      "answered": 5,
+      "labelled": 5,
+      "right": 3
+     },
+     "open": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "window_in": {
+      "answered": 12,
+      "labelled": 12,
+      "right": 4
+     }
+    },
+    "right": 48,
+    "wrong": {
+     "cant_see read as clad": 4,
+     "cant_see read as insulated": 1,
+     "cant_see read as window_in": 1,
+     "clad read as insulated": 2,
+     "clad read as open": 16,
+     "insulated read as cant_see": 1,
+     "insulated read as clad": 1,
+     "window_in read as cant_see": 1,
+     "window_in read as clad": 4,
+     "window_in read as open": 3
+    }
+   },
+   "all": {
+    "answered": 136,
+    "cant_see": {
+     "false": 2,
+     "hit": 4,
+     "labelled": 11,
+     "said": 6,
+     "said_instead_a_state": 7
+    },
+    "cells": 136,
+    "per_state": {
+     "cant_see": {
+      "answered": 11,
+      "labelled": 11,
+      "right": 4
+     },
+     "clad": {
+      "answered": 55,
+      "labelled": 55,
+      "right": 37
+     },
+     "insulated": {
+      "answered": 5,
+      "labelled": 5,
+      "right": 3
+     },
+     "open": {
+      "answered": 44,
+      "labelled": 44,
+      "right": 41
+     },
+     "window_in": {
+      "answered": 21,
+      "labelled": 21,
+      "right": 11
+     }
+    },
+    "right": 96,
+    "wrong": {
+     "cant_see read as clad": 4,
+     "cant_see read as insulated": 1,
+     "cant_see read as window_in": 2,
+     "clad read as insulated": 2,
+     "clad read as open": 16,
+     "insulated read as cant_see": 1,
+     "insulated read as clad": 1,
+     "open read as window_in": 3,
+     "window_in read as cant_see": 1,
+     "window_in read as clad": 4,
+     "window_in read as open": 5
+    }
+   },
+   "sure labels only": {
+    "answered": 100,
+    "cant_see": {
+     "false": 0,
+     "hit": 2,
+     "labelled": 2,
+     "said": 2,
+     "said_instead_a_state": 0
+    },
+    "cells": 100,
+    "per_state": {
+     "cant_see": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "clad": {
+      "answered": 42,
+      "labelled": 42,
+      "right": 28
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 42,
+      "labelled": 42,
+      "right": 39
+     },
+     "window_in": {
+      "answered": 14,
+      "labelled": 14,
+      "right": 8
+     }
+    },
+    "right": 77,
+    "wrong": {
+     "clad read as insulated": 1,
+     "clad read as open": 13,
+     "open read as window_in": 3,
+     "window_in read as clad": 4,
+     "window_in read as open": 2
+    }
+   }
+  },
+  "luna run 3": {
+   "Graz (new pilot)": {
+    "answered": 18,
+    "cant_see": {
+     "false": 0,
+     "hit": 2,
+     "labelled": 3,
+     "said": 2,
+     "said_instead_a_state": 1
+    },
+    "cells": 18,
+    "per_state": {
+     "cant_see": {
+      "answered": 3,
+      "labelled": 3,
+      "right": 2
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 6,
+      "labelled": 6,
+      "right": 6
+     },
+     "window_in": {
+      "answered": 9,
+      "labelled": 9,
+      "right": 8
+     }
+    },
+    "right": 16,
+    "wrong": {
+     "cant_see read as window_in": 1,
+     "window_in read as open": 1
+    }
+   },
+   "Rzeszow (same series, new months)": {
+    "answered": 36,
+    "cant_see": {
+     "false": 0,
+     "hit": 0,
+     "labelled": 0,
+     "said": 0,
+     "said_instead_a_state": 0
+    },
+    "cells": 36,
+    "per_state": {
+     "cant_see": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 36,
+      "labelled": 36,
+      "right": 34
+     },
+     "window_in": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     }
+    },
+    "right": 34,
+    "wrong": {
+     "open read as window_in": 2
+    }
+   },
+   "Stainz (new pilot)": {
+    "answered": 82,
+    "cant_see": {
+     "false": 3,
+     "hit": 0,
+     "labelled": 8,
+     "said": 3,
+     "said_instead_a_state": 8
+    },
+    "cells": 82,
+    "per_state": {
+     "cant_see": {
+      "answered": 8,
+      "labelled": 8,
+      "right": 0
+     },
+     "clad": {
+      "answered": 55,
+      "labelled": 55,
+      "right": 34
+     },
+     "insulated": {
+      "answered": 5,
+      "labelled": 5,
+      "right": 3
+     },
+     "open": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "window_in": {
+      "answered": 12,
+      "labelled": 12,
+      "right": 6
+     }
+    },
+    "right": 45,
+    "wrong": {
+     "cant_see read as clad": 6,
+     "cant_see read as insulated": 1,
+     "cant_see read as window_in": 1,
+     "clad read as cant_see": 3,
+     "clad read as insulated": 1,
+     "clad read as open": 17,
+     "insulated read as clad": 2,
+     "window_in read as clad": 3,
+     "window_in read as open": 3
+    }
+   },
+   "all": {
+    "answered": 136,
+    "cant_see": {
+     "false": 3,
+     "hit": 2,
+     "labelled": 11,
+     "said": 5,
+     "said_instead_a_state": 9
+    },
+    "cells": 136,
+    "per_state": {
+     "cant_see": {
+      "answered": 11,
+      "labelled": 11,
+      "right": 2
+     },
+     "clad": {
+      "answered": 55,
+      "labelled": 55,
+      "right": 34
+     },
+     "insulated": {
+      "answered": 5,
+      "labelled": 5,
+      "right": 3
+     },
+     "open": {
+      "answered": 44,
+      "labelled": 44,
+      "right": 42
+     },
+     "window_in": {
+      "answered": 21,
+      "labelled": 21,
+      "right": 14
+     }
+    },
+    "right": 95,
+    "wrong": {
+     "cant_see read as clad": 6,
+     "cant_see read as insulated": 1,
+     "cant_see read as window_in": 2,
+     "clad read as cant_see": 3,
+     "clad read as insulated": 1,
+     "clad read as open": 17,
+     "insulated read as clad": 2,
+     "open read as window_in": 2,
+     "window_in read as clad": 3,
+     "window_in read as open": 4
+    }
+   },
+   "sure labels only": {
+    "answered": 100,
+    "cant_see": {
+     "false": 1,
+     "hit": 2,
+     "labelled": 2,
+     "said": 3,
+     "said_instead_a_state": 0
+    },
+    "cells": 100,
+    "per_state": {
+     "cant_see": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "clad": {
+      "answered": 42,
+      "labelled": 42,
+      "right": 28
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 42,
+      "labelled": 42,
+      "right": 40
+     },
+     "window_in": {
+      "answered": 14,
+      "labelled": 14,
+      "right": 9
+     }
+    },
+    "right": 79,
+    "wrong": {
+     "clad read as cant_see": 1,
+     "clad read as insulated": 1,
+     "clad read as open": 12,
+     "open read as window_in": 2,
+     "window_in read as clad": 3,
+     "window_in read as open": 2
+    }
+   }
+  },
+  "pair run 1": {
+   "Graz (new pilot)": {
+    "answered": 14,
+    "cant_see": {
+     "false": 0,
+     "hit": 1,
+     "labelled": 3,
+     "said": 1,
+     "said_instead_a_state": 0
+    },
+    "cells": 18,
+    "per_state": {
+     "cant_see": {
+      "answered": 1,
+      "labelled": 3,
+      "right": 1
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 6,
+      "labelled": 6,
+      "right": 6
+     },
+     "window_in": {
+      "answered": 7,
+      "labelled": 9,
+      "right": 7
+     }
+    },
+    "right": 14,
+    "wrong": {}
+   },
+   "Rzeszow (same series, new months)": {
+    "answered": 32,
+    "cant_see": {
+     "false": 0,
+     "hit": 0,
+     "labelled": 0,
+     "said": 0,
+     "said_instead_a_state": 0
+    },
+    "cells": 36,
+    "per_state": {
+     "cant_see": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 32,
+      "labelled": 36,
+      "right": 32
+     },
+     "window_in": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     }
+    },
+    "right": 32,
+    "wrong": {}
+   },
+   "Stainz (new pilot)": {
+    "answered": 48,
+    "cant_see": {
+     "false": 0,
+     "hit": 0,
+     "labelled": 8,
+     "said": 0,
+     "said_instead_a_state": 3
+    },
+    "cells": 82,
+    "per_state": {
+     "cant_see": {
+      "answered": 3,
+      "labelled": 8,
+      "right": 0
+     },
+     "clad": {
+      "answered": 38,
+      "labelled": 55,
+      "right": 37
+     },
+     "insulated": {
+      "answered": 1,
+      "labelled": 5,
+      "right": 0
+     },
+     "open": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "window_in": {
+      "answered": 4,
+      "labelled": 12,
+      "right": 4
+     }
+    },
+    "right": 43,
+    "wrong": {
+     "cant_see read as clad": 3,
+     "clad read as open": 1,
+     "insulated read as clad": 1
+    }
+   },
+   "all": {
+    "answered": 94,
+    "cant_see": {
+     "false": 0,
+     "hit": 1,
+     "labelled": 11,
+     "said": 1,
+     "said_instead_a_state": 3
+    },
+    "cells": 136,
+    "per_state": {
+     "cant_see": {
+      "answered": 4,
+      "labelled": 11,
+      "right": 1
+     },
+     "clad": {
+      "answered": 38,
+      "labelled": 55,
+      "right": 37
+     },
+     "insulated": {
+      "answered": 1,
+      "labelled": 5,
+      "right": 0
+     },
+     "open": {
+      "answered": 40,
+      "labelled": 44,
+      "right": 40
+     },
+     "window_in": {
+      "answered": 11,
+      "labelled": 21,
+      "right": 11
+     }
+    },
+    "right": 89,
+    "wrong": {
+     "cant_see read as clad": 3,
+     "clad read as open": 1,
+     "insulated read as clad": 1
+    }
+   },
+   "sure labels only": {
+    "answered": 77,
+    "cant_see": {
+     "false": 0,
+     "hit": 1,
+     "labelled": 2,
+     "said": 1,
+     "said_instead_a_state": 0
+    },
+    "cells": 100,
+    "per_state": {
+     "cant_see": {
+      "answered": 1,
+      "labelled": 2,
+      "right": 1
+     },
+     "clad": {
+      "answered": 30,
+      "labelled": 42,
+      "right": 30
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 38,
+      "labelled": 42,
+      "right": 38
+     },
+     "window_in": {
+      "answered": 8,
+      "labelled": 14,
+      "right": 8
+     }
+    },
+    "right": 77,
+    "wrong": {}
+   }
+  },
+  "pair run 2": {
+   "Graz (new pilot)": {
+    "answered": 15,
+    "cant_see": {
+     "false": 0,
+     "hit": 2,
+     "labelled": 3,
+     "said": 2,
+     "said_instead_a_state": 0
+    },
+    "cells": 18,
+    "per_state": {
+     "cant_see": {
+      "answered": 2,
+      "labelled": 3,
+      "right": 2
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 6,
+      "labelled": 6,
+      "right": 6
+     },
+     "window_in": {
+      "answered": 7,
+      "labelled": 9,
+      "right": 7
+     }
+    },
+    "right": 15,
+    "wrong": {}
+   },
+   "Rzeszow (same series, new months)": {
+    "answered": 33,
+    "cant_see": {
+     "false": 0,
+     "hit": 0,
+     "labelled": 0,
+     "said": 0,
+     "said_instead_a_state": 0
+    },
+    "cells": 36,
+    "per_state": {
+     "cant_see": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 33,
+      "labelled": 36,
+      "right": 33
+     },
+     "window_in": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     }
+    },
+    "right": 33,
+    "wrong": {}
+   },
+   "Stainz (new pilot)": {
+    "answered": 48,
+    "cant_see": {
+     "false": 0,
+     "hit": 0,
+     "labelled": 8,
+     "said": 0,
+     "said_instead_a_state": 4
+    },
+    "cells": 82,
+    "per_state": {
+     "cant_see": {
+      "answered": 4,
+      "labelled": 8,
+      "right": 0
+     },
+     "clad": {
+      "answered": 37,
+      "labelled": 55,
+      "right": 36
+     },
+     "insulated": {
+      "answered": 1,
+      "labelled": 5,
+      "right": 0
+     },
+     "open": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "window_in": {
+      "answered": 4,
+      "labelled": 12,
+      "right": 4
+     }
+    },
+    "right": 42,
+    "wrong": {
+     "cant_see read as clad": 3,
+     "cant_see read as window_in": 1,
+     "clad read as open": 1,
+     "insulated read as clad": 1
+    }
+   },
+   "all": {
+    "answered": 96,
+    "cant_see": {
+     "false": 0,
+     "hit": 2,
+     "labelled": 11,
+     "said": 2,
+     "said_instead_a_state": 4
+    },
+    "cells": 136,
+    "per_state": {
+     "cant_see": {
+      "answered": 6,
+      "labelled": 11,
+      "right": 2
+     },
+     "clad": {
+      "answered": 37,
+      "labelled": 55,
+      "right": 36
+     },
+     "insulated": {
+      "answered": 1,
+      "labelled": 5,
+      "right": 0
+     },
+     "open": {
+      "answered": 41,
+      "labelled": 44,
+      "right": 41
+     },
+     "window_in": {
+      "answered": 11,
+      "labelled": 21,
+      "right": 11
+     }
+    },
+    "right": 90,
+    "wrong": {
+     "cant_see read as clad": 3,
+     "cant_see read as window_in": 1,
+     "clad read as open": 1,
+     "insulated read as clad": 1
+    }
+   },
+   "sure labels only": {
+    "answered": 77,
+    "cant_see": {
+     "false": 0,
+     "hit": 2,
+     "labelled": 2,
+     "said": 2,
+     "said_instead_a_state": 0
+    },
+    "cells": 100,
+    "per_state": {
+     "cant_see": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "clad": {
+      "answered": 28,
+      "labelled": 42,
+      "right": 28
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 39,
+      "labelled": 42,
+      "right": 39
+     },
+     "window_in": {
+      "answered": 8,
+      "labelled": 14,
+      "right": 8
+     }
+    },
+    "right": 77,
+    "wrong": {}
+   }
+  },
+  "pair run 3": {
+   "Graz (new pilot)": {
+    "answered": 16,
+    "cant_see": {
+     "false": 0,
+     "hit": 2,
+     "labelled": 3,
+     "said": 2,
+     "said_instead_a_state": 0
+    },
+    "cells": 18,
+    "per_state": {
+     "cant_see": {
+      "answered": 2,
+      "labelled": 3,
+      "right": 2
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 6,
+      "labelled": 6,
+      "right": 6
+     },
+     "window_in": {
+      "answered": 8,
+      "labelled": 9,
+      "right": 8
+     }
+    },
+    "right": 16,
+    "wrong": {}
+   },
+   "Rzeszow (same series, new months)": {
+    "answered": 34,
+    "cant_see": {
+     "false": 0,
+     "hit": 0,
+     "labelled": 0,
+     "said": 0,
+     "said_instead_a_state": 0
+    },
+    "cells": 36,
+    "per_state": {
+     "cant_see": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "clad": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 34,
+      "labelled": 36,
+      "right": 34
+     },
+     "window_in": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     }
+    },
+    "right": 34,
+    "wrong": {}
+   },
+   "Stainz (new pilot)": {
+    "answered": 51,
+    "cant_see": {
+     "false": 1,
+     "hit": 0,
+     "labelled": 8,
+     "said": 1,
+     "said_instead_a_state": 5
+    },
+    "cells": 82,
+    "per_state": {
+     "cant_see": {
+      "answered": 5,
+      "labelled": 8,
+      "right": 0
+     },
+     "clad": {
+      "answered": 36,
+      "labelled": 55,
+      "right": 34
+     },
+     "insulated": {
+      "answered": 2,
+      "labelled": 5,
+      "right": 0
+     },
+     "open": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "window_in": {
+      "answered": 6,
+      "labelled": 12,
+      "right": 6
+     }
+    },
+    "right": 42,
+    "wrong": {
+     "cant_see read as clad": 4,
+     "cant_see read as window_in": 1,
+     "clad read as cant_see": 1,
+     "clad read as open": 1,
+     "insulated read as clad": 2
+    }
+   },
+   "all": {
+    "answered": 101,
+    "cant_see": {
+     "false": 1,
+     "hit": 2,
+     "labelled": 11,
+     "said": 3,
+     "said_instead_a_state": 5
+    },
+    "cells": 136,
+    "per_state": {
+     "cant_see": {
+      "answered": 7,
+      "labelled": 11,
+      "right": 2
+     },
+     "clad": {
+      "answered": 36,
+      "labelled": 55,
+      "right": 34
+     },
+     "insulated": {
+      "answered": 2,
+      "labelled": 5,
+      "right": 0
+     },
+     "open": {
+      "answered": 42,
+      "labelled": 44,
+      "right": 42
+     },
+     "window_in": {
+      "answered": 14,
+      "labelled": 21,
+      "right": 14
+     }
+    },
+    "right": 92,
+    "wrong": {
+     "cant_see read as clad": 4,
+     "cant_see read as window_in": 1,
+     "clad read as cant_see": 1,
+     "clad read as open": 1,
+     "insulated read as clad": 2
+    }
+   },
+   "sure labels only": {
+    "answered": 79,
+    "cant_see": {
+     "false": 0,
+     "hit": 2,
+     "labelled": 2,
+     "said": 2,
+     "said_instead_a_state": 0
+    },
+    "cells": 100,
+    "per_state": {
+     "cant_see": {
+      "answered": 2,
+      "labelled": 2,
+      "right": 2
+     },
+     "clad": {
+      "answered": 28,
+      "labelled": 42,
+      "right": 28
+     },
+     "insulated": {
+      "answered": 0,
+      "labelled": 0,
+      "right": 0
+     },
+     "open": {
+      "answered": 40,
+      "labelled": 42,
+      "right": 40
+     },
+     "window_in": {
+      "answered": 9,
+      "labelled": 14,
+      "right": 9
+     }
+    },
+    "right": 79,
+    "wrong": {}
+   }
+  }
+ },
+ "per_call": {
+  "gemini-4-argon run 1": {
+   "calls": 136,
+   "input_tokens": 2475.5073529411766,
+   "list_cost": 0.014210117647058816,
+   "output_tokens": 215.40441176470588,
+   "seconds": 7.642647058823527
+  },
+  "gpt-6-luna run 1": {
+   "calls": 136,
+   "input_tokens": 840.9926470588235,
+   "list_cost": 0.00022189264705882352,
+   "output_tokens": 268.36764705882354,
+   "seconds": 3.2985294117647075
+  },
+  "gpt-6-luna run 2": {
+   "calls": 136,
+   "input_tokens": 840.9926470588235,
+   "list_cost": 0.00020570845588235298,
+   "output_tokens": 269.20588235294116,
+   "seconds": 3.2316176470588234
+  },
+  "gpt-6-luna run 3": {
+   "calls": 136,
+   "input_tokens": 840.9926470588235,
+   "list_cost": 0.00020731507352941172,
+   "output_tokens": 272.41911764705884,
+   "seconds": 3.254411764705883
+  }
+ }
+}

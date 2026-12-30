@@ -1,0 +1,284 @@
+namespace siteflights.cli
+
+priv struct Loaded {
+    name: str,
+    picture: siteflights.vision.Picture,
+    gray: siteflights.vision.Gray,
+    features: Vec<siteflights.vision.Keypoint>,
+}
+
+priv fn open_frame(dir: str, name: str) -> Loaded needs { std.sys.Fs } fails { std.sys.IoError, siteflights.vision.VisionError } {
+    let picture = load("$dir/$name.jpg")?
+    let gray = picture.to_gray()
+    let features = siteflights.vision.target_features(gray)
+    Loaded { name: name.clone(), picture: move picture, gray: move gray, features: move features }
+}
+
+priv fn mark_of(plan: Plan, frame: str) -> Option<siteflights.vision.Quad> fails { siteflights.vision.VisionError } {
+    for m in plan.marks {
+        if m.frame == frame { return .Some(quad_of(m.corners)?) }
+    }
+    .None
+}
+
+priv fn month_of(plan: Plan, name: str) -> u64 fails { siteflights.vision.VisionError } {
+    for i in 0..plan.months.len() {
+        if plan.months[i].name == name { return i }
+    }
+    fail .BadGrid
+}
+
+/// Largest distance, in flat pixels, between the found corners and the hand mark.
+pub fn corner_error(found: siteflights.vision.Quad, truth: siteflights.vision.Quad, w: f64, h: f64) -> Option<f64> {
+    let rect = siteflights.vision.Quad.rect(w, h)
+    let .Some(to_flat) = siteflights.vision.quad_to_quad(truth, rect) else { return .None }
+    let a = found.points()
+    let b = rect.points()
+    let worst: f64 = 0.0
+    for i in 0..4u64 {
+        let .Some(p) = to_flat.apply(a[i]) else { return .None }
+        worst = std.f64.max(worst, std.f64.sqrt((p.x - b[i].x) * (p.x - b[i].x) + (p.y - b[i].y) * (p.y - b[i].y)))
+    }
+    .Some(worst)
+}
+
+priv fn attempt(plan: Plan, kind: str, reference: siteflights.vision.Reference, from: str, target: Loaded) -> Attempt fails { siteflights.vision.VisionError } {
+    let m = siteflights.vision.line_up(reference, target.gray, target.features, siteflights.vision.Thresholds {})
+    let error: f64 = -1.0
+    if kind != "negative" && m.quad.area() > 0.0 {
+        if mark_of(plan, target.name)? is .Some(truth) {
+            error = corner_error(m.quad, truth, plan.flat_width.to_f64(), plan.flat_height.to_f64()) ?? 100000.0
+        }
+    }
+    record(kind, from, target.name, m, error, plan.max_corner_error)
+}
+
+priv fn proof(plan_path: str, dir: str, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { siteflights.vision.VisionError, std.sys.IoError, std.json.Bad, std.Malformed } {
+    let plan = std.json.decode<Plan>(std.sys.Fs.read_text(plan_path)?)?
+    // A plan may come from someone else: every name becomes part of a path.
+    for month in plan.months {
+        if !siteflights.job.safe_name(month.name) || !siteflights.job.safe_name(month.reference) { fail .BadGrid }
+        for frame in month.frames {
+            if !siteflights.job.safe_name(frame) { fail .BadGrid }
+        }
+    }
+    for name in plan.negatives {
+        if !siteflights.job.safe_name(name) { fail .BadGrid }
+    }
+    for link in plan.links {
+        if !siteflights.job.safe_name(link.from) || !siteflights.job.safe_name(link.to) { fail .BadGrid }
+    }
+    let grid = siteflights.vision.Grid.new(plan.cols.clone(), plan.rows.clone())?
+    std.sys.Fs.make_dir_all(out)?
+
+    let frames: Vec<Loaded> = []
+    let month_start: Vec<u64> = []
+    for month in plan.months {
+        month_start.push(frames.len())
+        for name in month.frames {
+            frames.push(open_frame(dir, name)?)
+        }
+    }
+    let references: Vec<siteflights.vision.Reference> = []
+    let reference_at: Vec<u64> = []
+    for i in 0..plan.months.len() {
+        let month = plan.months[i]
+        let at = month_start[i]
+        let found = false
+        for j in 0..month.frames.len() {
+            if month.frames[j] == month.reference {
+                at = month_start[i] + j
+                found = true
+            }
+        }
+        let .Some(quad) = mark_of(plan, month.reference)? else { fail .BadQuad }
+        if !found { fail .BadQuad }
+        references.push(siteflights.vision.prepare_reference(siteflights.vision.decode_picture(std.sys.Fs.read("$dir/${month.reference}.jpg")?)?.to_gray(), quad)?)
+        reference_at.push(at)
+    }
+
+    let attempts: Vec<Attempt> = []
+    for i in 0..plan.months.len() {
+        let month = plan.months[i]
+        for j in 0..month.frames.len() {
+            if month.frames[j] == month.reference { continue }
+            let a = attempt(plan, "same ${month.name}", references[i], month.reference, frames[month_start[i] + j])?
+            say(std.json.encode(a))?
+            attempts.push(move a)
+        }
+    }
+    for link in plan.links {
+        let i = month_of(plan, link.from)?
+        let k = month_of(plan, link.to)?
+        for j in 0..plan.months[k].frames.len() {
+            let a = attempt(plan, "${link.from} to ${link.to}", references[i], plan.months[i].reference, frames[month_start[k] + j])?
+            say(std.json.encode(a))?
+            attempts.push(move a)
+        }
+    }
+    for name in plan.negatives {
+        let other = open_frame(dir, name)?
+        for i in 0..plan.months.len() {
+            let a = attempt(plan, "negative", references[i], plan.months[i].reference, other)?
+            say(std.json.encode(a))?
+            attempts.push(move a)
+        }
+    }
+    std.sys.write_text("$out/attempts.json", std.json.encode(attempts))?
+    std.sys.write_text("$out/summary.md", summary(plan, attempts))?
+    pictures(plan, grid, frames, reference_at, attempts, out)?
+    let drift = drift_table(plan)?
+    std.sys.write_text("$out/drift.md", drift)?
+    tied_pictures(plan, grid, frames, reference_at, out)?
+}
+
+priv struct Tally { kind: str, tried: u64, accepted: u64, correct: u64, wrong: u64, close: u64 }
+
+/// Per group: attempts, accepted by the engine, accepted and right, accepted and
+/// wrong (the failure that must not happen), and right but refused.
+priv fn summary(plan: Plan, attempts: Vec<Attempt>) -> str {
+    let tallies: Vec<Tally> = []
+    for a in attempts {
+        let at = tallies.len()
+        for i in 0..tallies.len() {
+            if tallies[i].kind == a.kind { at = i }
+        }
+        if at == tallies.len() { tallies.push(Tally { kind: a.kind.clone(), tried: 0, accepted: 0, correct: 0, wrong: 0, close: 0 }) }
+        tallies[at].tried = tallies[at].tried + 1
+        let near = a.error >= 0.0 && a.error <= plan.max_corner_error
+        if a.verdict == "Refusal.Accepted" || a.verdict == "Accepted" {
+            tallies[at].accepted = tallies[at].accepted + 1
+            if a.correct { tallies[at].correct = tallies[at].correct + 1 } else { tallies[at].wrong = tallies[at].wrong + 1 }
+        } else if near {
+            tallies[at].close = tallies[at].close + 1
+        }
+    }
+    let out = "| group | tried | accepted | accepted and right | accepted and wrong | right but refused |\n|---|---|---|---|---|---|\n"
+    for t in tallies {
+        out.push("| ${t.kind} | ${t.tried} | ${t.accepted} | ${t.correct} | ${t.wrong} | ${t.close} |\n")
+    }
+    out
+}
+
+/// Flattened reference walls from the hand marks, and for every link the first
+/// target frame flattened from its mark and from the engine's own answer.
+priv fn pictures(plan: Plan, grid: siteflights.vision.Grid, frames: Vec<Loaded>, reference_at: Vec<u64>, attempts: Vec<Attempt>, out: str) needs { std.sys.Fs } fails { siteflights.vision.VisionError, std.sys.IoError } {
+    let w = plan.flat_width
+    let h = plan.flat_height
+    for i in 0..plan.months.len() {
+        let month = plan.months[i]
+        let .Some(quad) = mark_of(plan, month.reference)? else { continue }
+        let frame = reference_at[i]
+        let flat = siteflights.vision.flatten(frames[frame].picture, quad, w, h)?
+        save("$out/${month.name}-hand-flat.jpg", flat.picture)?
+        save("$out/${month.name}-hand-grid.jpg", siteflights.vision.draw_grid(flat.picture, grid))?
+        save("$out/${month.name}-before.jpg", outlined(frames[frame].picture, quad))?
+    }
+    let done: Vec<str> = []
+    for a in attempts {
+        if a.kind == "negative" || a.corners.len() != 8 || done.contains(a.kind) { continue }
+        for f in frames {
+            if f.name != a.to { continue }
+            let accepted = a.verdict == "Refusal.Accepted" || a.verdict == "Accepted"
+            if !accepted { continue }
+            done.push(a.kind.clone())
+            let quad = quad_of(a.corners)?
+            let flat = siteflights.vision.flatten(f.picture, quad, w, h)?
+            let label = a.kind.replace(" ", "-")
+            save("$out/auto-$label-before.jpg", outlined(f.picture, quad))?
+            save("$out/auto-$label-grid.jpg", siteflights.vision.draw_grid(flat.picture, grid))?
+        }
+    }
+}
+
+priv fn outlined(p: siteflights.vision.Picture, q: siteflights.vision.Quad) -> siteflights.vision.Picture {
+    let out = siteflights.vision.Picture { w: p.w, h: p.h, px: p.px.clone() }
+    let c = q.points()
+    for i in 0..4u64 {
+        let a = c[i]
+        let b = c[(i + 1) % 4]
+        let steps = std.num.min((std.f64.abs(b.x - a.x) + std.f64.abs(b.y - a.y)).to_u64() + 1, 20_000)
+        for s in 0..steps + 1 {
+            let t = s.to_f64() / steps.to_f64()
+            let x = a.x + (b.x - a.x) * t
+            let y = a.y + (b.y - a.y) * t
+            if x < 0.0 || y < 0.0 { continue }
+            for dy in 0..3u64 {
+                for dx in 0..3u64 {
+                    out.set(x.to_u64() + dx, y.to_u64() + dy, 255u8, 230u8, 0u8)
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn points_quad(v: Vec<f64>) -> siteflights.vision.Quad fails { siteflights.vision.VisionError } {
+    quad_of(v)?
+}
+
+priv fn ties_of(plan: Plan, frame: str) -> Option<siteflights.vision.Quad> fails { siteflights.vision.VisionError } {
+    for t in plan.ties {
+        if t.frame == frame { return .Some(points_quad(t.points)?) }
+    }
+    .None
+}
+
+/// The map from the first month's flat wall to this frame's flat wall, as the
+/// tie points give it; identity when there are none.
+priv fn tie_map(plan: Plan, frame: str) -> siteflights.vision.Homography fails { siteflights.vision.VisionError } {
+    if plan.ties.len() == 0 { return siteflights.vision.Homography.identity() }
+    let base = points_quad(plan.ties[0].points)?
+    let .Some(mine) = ties_of(plan, frame)? else { return siteflights.vision.Homography.identity() }
+    let .Some(map) = siteflights.vision.quad_to_quad(base, mine) else { fail .BadQuad }
+    map
+}
+
+/// Each month flattened so that its tie points fall where the first month's do:
+/// what a person tapping the same four places each visit would get.
+priv fn tied_pictures(plan: Plan, grid: siteflights.vision.Grid, frames: Vec<Loaded>, reference_at: Vec<u64>, out: str) needs { std.sys.Fs } fails { siteflights.vision.VisionError, std.sys.IoError } {
+    if plan.ties.len() == 0 { return }
+    let w = plan.flat_width
+    let h = plan.flat_height
+    let rect = siteflights.vision.Quad.rect(w.to_f64(), h.to_f64())
+    for i in 0..plan.months.len() {
+        let month = plan.months[i]
+        if ties_of(plan, month.reference)? is .None { continue }
+        let .Some(mark) = mark_of(plan, month.reference)? else { continue }
+        let .Some(to_frame) = siteflights.vision.quad_to_quad(rect, mark) else { fail .BadQuad }
+        let .Some(quad) = to_frame.compose(tie_map(plan, month.reference)?).apply_quad(rect) else { fail .BadQuad }
+        let flat = siteflights.vision.flatten(frames[reference_at[i]].picture, quad, w, h)?
+        save("$out/${month.name}-tied-before.jpg", outlined(frames[reference_at[i]].picture, quad))?
+        save("$out/${month.name}-tied-flat.jpg", flat.picture)?
+        save("$out/${month.name}-tied-grid.jpg", siteflights.vision.draw_grid(flat.picture, grid))?
+    }
+}
+
+/// How far the same physical point lands from where the first month has it, in
+/// flat pixels: from the hand corners alone, and after the tie points.
+priv fn drift_table(plan: Plan) -> str fails { siteflights.vision.VisionError } {
+    let out = "| month against first | points | hand corners: median | largest | with ties: median | largest |\n|---|---|---|---|---|---|\n"
+    for base in plan.landmarks {
+        if base.frame != plan.months[0].reference { continue }
+        for other in plan.landmarks {
+            if other.frame == base.frame || other.group != base.group || other.points.len() != base.points.len() { continue }
+            let .Some(to_tied) = tie_map(plan, other.frame)?.inverse() else { fail .BadQuad }
+            let raw: Vec<f64> = []
+            let tied: Vec<f64> = []
+            for k in 0..base.points.len() / 2 {
+                let at = siteflights.vision.Pt { x: other.points[k * 2], y: other.points[k * 2 + 1] }
+                raw.push(distance(at, base.points[k * 2], base.points[k * 2 + 1]))
+                if to_tied.apply(at) is .Some(q) { tied.push(distance(q, base.points[k * 2], base.points[k * 2 + 1])) }
+            }
+            if raw.len() == 0 || tied.len() == 0 { continue }
+            raw.sort_by({ (a: f64, b: f64) -> std.Ordering => siteflights.vision.order(a, b) })
+            tied.sort_by({ (a: f64, b: f64) -> std.Ordering => siteflights.vision.order(a, b) })
+            out.push("| ${other.frame}, ${base.group} | ${raw.len()} | ${tenth(raw[raw.len() / 2])} | ${tenth(raw[raw.len() - 1])} | ${tenth(tied[tied.len() / 2])} | ${tenth(tied[tied.len() - 1])} |\n")
+        }
+    }
+    out
+}
+
+priv fn distance(p: siteflights.vision.Pt, x: f64, y: f64) -> f64 {
+    std.f64.sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y))
+}
